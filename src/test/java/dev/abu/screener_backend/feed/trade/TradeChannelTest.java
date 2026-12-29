@@ -71,7 +71,7 @@ class TradeChannelTest {
         channel.drain();
 
         UserWebSocketSession custom = session();
-        custom.setContext(contextWithRule("SOLUSDT:FUTURES"));
+        custom.setContext(contextWithRule("BINANCE:FUTURES:SOLUSDT"));
         List<String> forDefault = updates(session());
 
         assertEquals(2, forDefault.size());
@@ -166,11 +166,11 @@ class TradeChannelTest {
         return new UserWebSocketSession(null, UUID.randomUUID());
     }
 
-    private static UserClassificationContext contextWithRule(String ruleKey) {
+    private static UserClassificationContext contextWithRule(String feedKey) {
         ThresholdClassificationRule leaf = ThresholdClassificationRule.of(List.of(
                 new ThresholdClassificationRule.TierThreshold(1, 100_000, 0.01)));
         return new UserClassificationContext(UUID.randomUUID(),
-                new UserClassificationRules(Map.of(ruleKey, leaf)),
+                new UserClassificationRules(Map.of(feedKey, leaf)),
                 new OrderBookFeedStore(),
                 new ConcurrentHashMap<>());
     }

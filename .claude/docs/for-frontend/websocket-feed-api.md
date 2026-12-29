@@ -254,8 +254,8 @@ const key = (m) => `${m.exchange}:${m.market}:${m.symbol}`;   // "BINANCE:FUTURE
 This matches the key recommended in [`ticker-list-api.md`](./ticker-list-api.md) §4, so feed rows
 line up with picker entries.
 
-Custom rules are **exchange-independent**: a rule for `BTCUSDT` / `SPOT` applies to `BTCUSDT` spot
-on every exchange. To relate a feed row to a rule, use `symbol` + `market` without `exchange`.
+Custom rules use the same three fields: a rule covers one book on one exchange. To relate a feed row
+to a rule, use the same key. See [`classification-rule-api.md`](./classification-rule-api.md).
 
 ### 3.7 Delivery guarantees
 

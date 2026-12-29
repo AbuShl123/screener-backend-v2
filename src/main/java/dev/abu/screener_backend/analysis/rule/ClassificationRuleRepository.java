@@ -1,5 +1,6 @@
 package dev.abu.screener_backend.analysis.rule;
 
+import dev.abu.screener_backend.marketdata.Exchange;
 import dev.abu.screener_backend.marketdata.Market;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -14,8 +15,8 @@ public interface ClassificationRuleRepository
 
     List<ClassificationRuleEntity> findByUserId(UUID userId);
 
-    List<ClassificationRuleEntity> findByUserIdAndSymbolAndMarket(
-            UUID userId, String symbol, Market market);
+    List<ClassificationRuleEntity> findByUserIdAndExchangeAndMarketAndSymbol(
+            UUID userId, Exchange exchange, Market market, String symbol);
 
     /**
      * Bulk DELETE issued as a single immediate SQL statement via JPQL.
@@ -28,8 +29,10 @@ public interface ClassificationRuleRepository
      */
     @Modifying
     @Query("delete from ClassificationRuleEntity r "
-            + "where r.user.id = :userId and r.symbol = :symbol and r.market = :market")
-    void deleteByUserIdAndSymbolAndMarket(@Param("userId") UUID userId,
-                                          @Param("symbol") String symbol,
-                                          @Param("market") Market market);
+            + "where r.user.id = :userId and r.exchange = :exchange and r.market = :market "
+            + "and r.symbol = :symbol")
+    void deleteByUserIdAndExchangeAndMarketAndSymbol(@Param("userId") UUID userId,
+                                                     @Param("exchange") Exchange exchange,
+                                                     @Param("market") Market market,
+                                                     @Param("symbol") String symbol);
 }

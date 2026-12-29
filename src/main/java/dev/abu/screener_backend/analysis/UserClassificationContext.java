@@ -16,9 +16,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * across shards. {@link #states} is therefore a {@link ConcurrentHashMap} — multiple shard threads
  * insert into it (one per configured instrument). It is keyed by
  * {@link dev.abu.screener_backend.marketdata.Instrument#feedKey() feedKey}
- * ({@code "EXCHANGE:MARKET:SYMBOL"}), so one rule matching the same symbol on two exchanges yields
- * two states. Each {@link SymbolState} <em>value</em> is still single-threaded, since a
- * {@code feedKey} identifies exactly one instrument and an instrument is pinned to a single shard. {@link #feedStore} is a plain
+ * ({@code "EXCHANGE:MARKET:SYMBOL"}), the same key the rules are looked up by. Each
+ * {@link SymbolState} <em>value</em> is still single-threaded, since a {@code feedKey} identifies
+ * exactly one instrument and an instrument is pinned to a single shard. {@link #feedStore} is a plain
  * {@code new} instance of the dependency-free {@link OrderBookFeedStore}, reusing its existing
  * multi-writer / single-drainer coalescing.
  */

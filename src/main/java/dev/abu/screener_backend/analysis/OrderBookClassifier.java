@@ -36,7 +36,7 @@ import java.util.TreeMap;
  *   <li><b>Default pass</b> — always — against {@link #defaultStates}, {@link #defaultRule},
  *       and the global {@link #feedStore}.</li>
  *   <li><b>Per-user passes</b> — only for contexts that have a rule for this instrument's
- *       {@link Instrument#ruleKey() ruleKey} configured — against that context's own state map,
+ *       {@link Instrument#feedKey() feedKey} configured — against that context's own state map,
  *       override leaf rule, and personal feed store.</li>
  * </ol>
  * The shared per-context work lives in {@link #classifyOne}; the default and user passes differ
@@ -45,10 +45,9 @@ import java.util.TreeMap;
  * read and an emptiness check.
  *
  * <h2>Keys</h2>
- * Rules are looked up by the venue-agnostic {@link Instrument#ruleKey() ruleKey}
- * ({@code BTCUSDT:SPOT}), so one user rule applies on every exchange. State and feed entries are
- * keyed by the venue-specific {@link Instrument#feedKey() feedKey} ({@code BINANCE:SPOT:BTCUSDT}),
- * so the same symbol on two exchanges is classified and delivered independently.
+ * Rules, state and feed entries all use the venue-specific {@link Instrument#feedKey() feedKey}
+ * ({@code BINANCE:SPOT:BTCUSDT}). So a user rule covers one order book, and the same symbol on two
+ * exchanges is classified and delivered independently.
  *
  * <h2>Per-instrument activity state machine</h2>
  * Each instrument is tracked by a {@link SymbolState} that alternates
@@ -133,24 +132,22 @@ public class OrderBookClassifier {
 
     /// Entry point called by the depth arm of MarketEventHandler after every depth event.
     public void process(Instrument inst, OrderBook ob) {
-        String stateKey = inst.feedKey();                                  // venue-specific, precomputed
-        String ruleKey  = inst.ruleKey();                                  // venue-agnostic, precomputed
+        String feedKey = inst.feedKey();                                   // venue-specific, precomputed
         boolean highLiquidity = defaultRule.isHighLiquidity(inst.symbol()); // computed ONCE per book
         double visibleCap = maxVisibleDistances.get(inst.venue());          // applies to every pass
 
         // TODO: parallel classification for default and per-user rules
 
         // Pass 1 — default, always.
-        SymbolState defaultState = defaultStates.computeIfAbsent(stateKey, k -> new SymbolState());
+        SymbolState defaultState = defaultStates.computeIfAbsent(feedKey, k -> new SymbolState());
         classifyOne(inst, ob, defaultState, defaultRule, feedStore, highLiquidity, visibleCap);
 
-        // Pass 2 — per user, only if any context is active. A rule applies on every exchange,
-        // but each exchange's book keeps its own state and feed entry.
+        // Pass 2 — per user, only if any context is active, and only for users with a rule for this book.
         UserClassificationContext[] ctxs = activeUserContexts;
         for (UserClassificationContext ctx : ctxs) {
-            ThresholdClassificationRule rule = ctx.rule().ruleFor(ruleKey);
+            ThresholdClassificationRule rule = ctx.rule().ruleFor(feedKey);
             if (rule != null) {
-                SymbolState state = ctx.states().computeIfAbsent(stateKey, k -> new SymbolState());
+                SymbolState state = ctx.states().computeIfAbsent(feedKey, k -> new SymbolState());
                 classifyOne(inst, ob, state, rule, ctx.feedStore(), highLiquidity, visibleCap);
             }
         }

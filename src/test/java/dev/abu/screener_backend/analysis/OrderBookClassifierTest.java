@@ -1,7 +1,6 @@
 package dev.abu.screener_backend.analysis;
 
 import dev.abu.screener_backend.marketdata.Instrument;
-import dev.abu.screener_backend.marketdata.InstrumentTest;
 import dev.abu.screener_backend.marketdata.Venue;
 import dev.abu.screener_backend.marketdata.core.book.OrderBook;
 import dev.abu.screener_backend.feed.depth.ClassifiedLevel;
@@ -13,25 +12,25 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Venue-awareness of {@link OrderBookClassifier} (state and feed entries are keyed by
- * {@code feedKey}, user rules are matched by {@code ruleKey}) and the tier-0 exclusion.
+ * Venue-awareness of {@link OrderBookClassifier} (user rules, state and feed entries are all keyed
+ * by {@code feedKey}) and the tier-0 exclusion.
  */
 class OrderBookClassifierTest {
 
     private static final long T0 = 1_700_000_000_000L;
 
     private static final Instrument BINANCE_BTC = Instrument.of(0, Venue.BINANCE_SPOT, "BTCUSDT", "BTC", "USDT");
-    private static final Instrument OTHER_BTC = InstrumentTest.otherExchangeSpot(1, "BTC_USDT", "BTC", "USDT");
+    private static final Instrument BYBIT_BTC = Instrument.of(1, Venue.BYBIT_SPOT, "BTCUSDT", "BTC", "USDT");
     private static final Instrument BINANCE_XYZ = Instrument.of(2, Venue.BINANCE_FUTURES, "XYZUSDT", "XYZ", "USDT");
     private static final Instrument MEXC_XYZ = Instrument.of(3, Venue.MEXC_FUTURES, "XYZ_USDT", "XYZ", "USDT");
 
@@ -45,11 +44,19 @@ class OrderBookClassifierTest {
         return ob;
     }
 
-    private static UserClassificationContext contextWithRule(String ruleKey) {
-        ThresholdClassificationRule leaf = ThresholdClassificationRule.of(List.of(
-                new ThresholdClassificationRule.TierThreshold(1, 100_000, 0.01)));
+    /** A rule whose only band puts everything from $100K within 1% on {@code tier}. */
+    private static ThresholdClassificationRule leaf(int tier) {
+        return ThresholdClassificationRule.of(List.of(
+                new ThresholdClassificationRule.TierThreshold(tier, 100_000, 0.01)));
+    }
+
+    private static UserClassificationContext contextWithRule(String feedKey) {
+        return contextWithRules(Map.of(feedKey, leaf(1)));
+    }
+
+    private static UserClassificationContext contextWithRules(Map<String, ThresholdClassificationRule> byKey) {
         return new UserClassificationContext(UUID.randomUUID(),
-                new UserClassificationRules(Map.of(ruleKey, leaf)),
+                new UserClassificationRules(byKey),
                 new OrderBookFeedStore(),
                 new ConcurrentHashMap<>());
     }
@@ -61,39 +68,51 @@ class OrderBookClassifierTest {
         OrderBookClassifier classifier = new OrderBookClassifier(global, new DefaultClassificationRule(), Map.of());
 
         classifier.process(BINANCE_BTC, syncedBook());
-        classifier.process(OTHER_BTC, syncedBook());
+        classifier.process(BYBIT_BTC, syncedBook());
 
         Map<String, OrderBookUpdate> snapshot = global.getSnapshot();
         assertEquals(2, snapshot.size());
         assertSame(BINANCE_BTC, snapshot.get(BINANCE_BTC.feedKey()).instrument());
-        assertSame(OTHER_BTC, snapshot.get(OTHER_BTC.feedKey()).instrument());
-        assertEquals(FeedEventType.ADD, snapshot.get(OTHER_BTC.feedKey()).type());
+        assertSame(BYBIT_BTC, snapshot.get(BYBIT_BTC.feedKey()).instrument());
+        assertEquals(FeedEventType.ADD, snapshot.get(BYBIT_BTC.feedKey()).type());
     }
 
     @Test
-    @DisplayName("one user rule applies on both exchanges, with separate state and feed entries")
-    void userRuleAppliesOnEveryExchange() {
+    @DisplayName("a user rule classifies only the exchange it names")
+    void userRuleAppliesToItsExchangeOnly() {
         OrderBookClassifier classifier = new OrderBookClassifier(new OrderBookFeedStore(), new DefaultClassificationRule(), Map.of());
-        UserClassificationContext ctx = contextWithRule("BTCUSDT:SPOT");
+        UserClassificationContext ctx = contextWithRule("BINANCE:SPOT:BTCUSDT");
         classifier.setActiveUserContexts(new UserClassificationContext[]{ctx});
 
         classifier.process(BINANCE_BTC, syncedBook());
-        classifier.process(OTHER_BTC, syncedBook());
+        classifier.process(BYBIT_BTC, syncedBook());
 
-        assertEquals(2, ctx.states().size());
-        assertNotSame(ctx.states().get(BINANCE_BTC.feedKey()), ctx.states().get(OTHER_BTC.feedKey()));
+        assertEquals(Set.of(BINANCE_BTC.feedKey()), ctx.states().keySet());
+        assertEquals(Set.of(BINANCE_BTC.feedKey()), ctx.feedStore().getSnapshot().keySet());
+    }
+
+    @Test
+    @DisplayName("different rules for the same symbol on two exchanges give different tiers")
+    void rulesOfTwoExchangesAreIndependent() {
+        OrderBookClassifier classifier = new OrderBookClassifier(new OrderBookFeedStore(), new DefaultClassificationRule(), Map.of());
+        UserClassificationContext ctx = contextWithRules(Map.of(
+                "BINANCE:SPOT:BTCUSDT", leaf(1),
+                "BYBIT:SPOT:BTCUSDT", leaf(3)));
+        classifier.setActiveUserContexts(new UserClassificationContext[]{ctx});
+
+        classifier.process(BINANCE_BTC, syncedBook());
+        classifier.process(BYBIT_BTC, syncedBook());
 
         Map<String, OrderBookUpdate> personal = ctx.feedStore().getSnapshot();
-        assertEquals(2, personal.size());
-        assertTrue(personal.containsKey(BINANCE_BTC.feedKey()));
-        assertTrue(personal.containsKey(OTHER_BTC.feedKey()));
+        assertEquals(1, personal.get(BINANCE_BTC.feedKey()).bids()[0].tier());
+        assertEquals(3, personal.get(BYBIT_BTC.feedKey()).bids()[0].tier());
     }
 
     @Test
     @DisplayName("a rule for another market does not run the user pass")
-    void unconfiguredRuleKeyIsSkipped() {
+    void unconfiguredMarketIsSkipped() {
         OrderBookClassifier classifier = new OrderBookClassifier(new OrderBookFeedStore(), new DefaultClassificationRule(), Map.of());
-        UserClassificationContext ctx = contextWithRule("BTCUSDT:FUTURES");
+        UserClassificationContext ctx = contextWithRule("BINANCE:FUTURES:BTCUSDT");
         classifier.setActiveUserContexts(new UserClassificationContext[]{ctx});
 
         classifier.process(BINANCE_BTC, syncedBook());
@@ -106,7 +125,7 @@ class OrderBookClassifierTest {
     @DisplayName("tier-0 levels are never emitted, and a side with none ships empty")
     void tierZeroLevelsAreNeverEmitted() {
         OrderBookClassifier classifier = new OrderBookClassifier(new OrderBookFeedStore(), new DefaultClassificationRule(), Map.of());
-        UserClassificationContext ctx = contextWithRule("BTCUSDT:SPOT");
+        UserClassificationContext ctx = contextWithRule("BINANCE:SPOT:BTCUSDT");
         classifier.setActiveUserContexts(new UserClassificationContext[]{ctx});
 
         // One ~$10M tier-1 bid; every other level is ~$1K and tier 0 under the 100K/1% rule.
@@ -130,7 +149,7 @@ class OrderBookClassifierTest {
     @DisplayName("a side losing its last tier-1+ level is cleared by an UPDATE")
     void sideLosingLastQualifyingLevelIsCleared() {
         OrderBookClassifier classifier = new OrderBookClassifier(new OrderBookFeedStore(), new DefaultClassificationRule(), Map.of());
-        UserClassificationContext ctx = contextWithRule("BTCUSDT:SPOT");
+        UserClassificationContext ctx = contextWithRule("BINANCE:SPOT:BTCUSDT");
         classifier.setActiveUserContexts(new UserClassificationContext[]{ctx});
 
         OrderBook ob = syncedBook();
@@ -169,9 +188,12 @@ class OrderBookClassifierTest {
         OrderBookFeedStore global = new OrderBookFeedStore();
         OrderBookClassifier classifier = new OrderBookClassifier(global, new DefaultClassificationRule(),
                 Map.of(Venue.MEXC_FUTURES, 0.01));
+        ThresholdClassificationRule wideRule = ThresholdClassificationRule.of(List.of(
+                new ThresholdClassificationRule.TierThreshold(1, 100_000, 0.05)));
         UserClassificationContext ctx = new UserClassificationContext(UUID.randomUUID(),
-                new UserClassificationRules(Map.of("XYZUSDT:FUTURES", ThresholdClassificationRule.of(List.of(
-                        new ThresholdClassificationRule.TierThreshold(1, 100_000, 0.05))))),
+                new UserClassificationRules(Map.of(
+                        BINANCE_XYZ.feedKey(), wideRule,
+                        MEXC_XYZ.feedKey(), wideRule)),
                 new OrderBookFeedStore(),
                 new ConcurrentHashMap<>());
         classifier.setActiveUserContexts(new UserClassificationContext[]{ctx});

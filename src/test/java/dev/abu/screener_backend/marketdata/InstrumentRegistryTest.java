@@ -13,17 +13,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class InstrumentRegistryTest {
 
     @Test
-    @DisplayName("isTracked matches the normalized symbol on any exchange, per market")
-    void isTrackedAcrossExchanges() {
+    @DisplayName("isTracked matches the normalized symbol per exchange and market")
+    void isTrackedPerVenue() {
         InstrumentRegistry registry = new InstrumentRegistry();
         registry.register(Venue.BINANCE_SPOT, "ETHUSDT", "ETH", "USDT", 1.0);
         registry.register(Venue.MEXC_FUTURES, "BTC_USDT", "BTC", "USDT", 0.0001);
 
-        assertTrue(registry.isTracked("BTCUSDT", Market.FUTURES));   // MEXC only
-        assertTrue(registry.isTracked("ETHUSDT", Market.SPOT));      // Binance only
-        assertFalse(registry.isTracked("BTCUSDT", Market.SPOT));
-        assertFalse(registry.isTracked("ETHUSDT", Market.FUTURES));
-        assertFalse(registry.isTracked("BTC_USDT", Market.FUTURES)); // native spelling is not a symbol
+        assertTrue(registry.isTracked(Exchange.MEXC, Market.FUTURES, "BTCUSDT"));
+        assertTrue(registry.isTracked(Exchange.BINANCE, Market.SPOT, "ETHUSDT"));
+        assertFalse(registry.isTracked(Exchange.BINANCE, Market.FUTURES, "BTCUSDT")); // MEXC only
+        assertFalse(registry.isTracked(Exchange.MEXC, Market.SPOT, "ETHUSDT"));       // Binance only
+        assertFalse(registry.isTracked(Exchange.MEXC, Market.SPOT, "BTCUSDT"));
+        assertFalse(registry.isTracked(Exchange.BINANCE, Market.FUTURES, "ETHUSDT"));
+        assertFalse(registry.isTracked(Exchange.MEXC, Market.FUTURES, "BTC_USDT"));   // native spelling is not a symbol
+        assertFalse(registry.isTracked(Exchange.ASTER, Market.SPOT, "BTCUSDT"));      // no such venue
     }
 
     @Test

@@ -1,10 +1,32 @@
 # API Documentation: Orderbook Classification Rules
 
+> **Status**: live in production since 2026-12-29.
+
+## What Changed (Breaking)
+
+A custom rule used to target `(symbol, market)` and apply on every exchange. It now targets
+`(exchange, market, symbol)` and applies to that one order book only.
+
+| Before | Now |
+|---|---|
+| Target: `{ symbol, market }` | Target: `{ exchange, market, symbol }`, all three required. Without `exchange`, `PUT` and `DELETE` return `400`. |
+| `GET /api/rules`: one entry per `(symbol, market)` | One entry per `(exchange, market, symbol)`, with a new `exchange` field. The same symbol and market can appear once per exchange. |
+| `GET /api/rules/{symbol}/{market}` | `GET /api/rules/{exchange}/{market}/{symbol}` |
+| A symbol had to be tracked on any exchange | It must be tracked on **that** exchange and market |
+| One rule covered every exchange | One target per exchange. See [Apply to all exchanges, and copy](#apply-to-all-exchanges-and-copy). |
+
+`GET /api/rules/default`, the tier format, tier validation and the 200-target limit are unchanged.
+
+**Rules saved before the release** move to `BINANCE`. The few whose symbol Binance doesn't list move
+to the exchanges that do. On every other exchange those tickers return to the default rule.
+
+---
+
 ## Background: What Is Orderbook Classification?
 
 A cryptocurrency **order book** is a live list of all open buy (bid) and sell (ask) orders for a
 trading pair. Each order has a **price** and a **quantity** (how many coins are being offered at
-that price). The backend tracks these order books in real time for all active Binance tickers.
+that price). The backend tracks these order books in real time on every supported exchange.
 
 **Classification** is the process of assigning a **tier** (a visual importance label) to each
 price level in the order book. Not every order is interesting — a classification tier helps the
@@ -70,27 +92,27 @@ customised. It has two sub-tables. The live values can always be fetched from
 | 2    | $10,000,000       | 0.5% (`0.005`)         |
 | 1    | $3,000,000        | 0.25% (`0.0025`)       |
 
-A user's custom rule **overrides** the default entirely for a specific `(symbol, market)` pair.
-Tickers without a custom rule always use the default.
+A user's custom rule **overrides** the default entirely for one `(exchange, market, symbol)`. Books
+without a custom rule always use the default, which is the same on every exchange.
 
 ---
 
 ## Per-User Custom Rules: How They Work
 
-A user can define their own thresholds for any `(symbol, market)` combination. Key points:
+A user can define their own thresholds for any tracked `(exchange, market, symbol)`. Key points:
 
-- The custom rule **replaces** the default for that ticker — it is not merged with it.
+- The custom rule **replaces** the default for that book — it is not merged with it.
 - Each custom rule must define **all four tiers, 1 through 4** — partial tier sets (e.g. only
   tiers 1+2, or tiers 1+2+3) are rejected. There is no way to override just some tiers and fall
   back to the default for the rest.
-- `(symbol, market)` is the unit of granularity: a user can have different thresholds for
-  `BTCUSDT SPOT` vs `BTCUSDT FUTURES`.
-- **Rules are exchange-independent.** `symbol` is always the normalized `BASEQUOTE` form (e.g.
-  `BTCUSDT`), never an exchange-native spelling such as `BTC_USDT`. One rule for `BTCUSDT SPOT`
-  applies to `BTCUSDT` spot on **every** exchange the screener tracks; the WebSocket feed still
-  delivers each exchange's book separately (see `websocket-feed-api.md` §3.7). Only Binance is
-  tracked today.
-- The same rule body can be applied to multiple tickers in one request.
+- **A rule covers exactly one order book.** `BTCUSDT` futures on Binance and `BTCUSDT` futures on
+  Bybit are two books with two independent rules, and so are `BTCUSDT` spot and futures on one
+  exchange. A rule on one of them never affects another.
+- There is no "all exchanges" rule. The same rule body can be applied to many targets in one request.
+- `symbol` is always the normalized `BASEQUOTE` form (e.g. `BTCUSDT`), never an exchange-native
+  spelling such as `BTC_USDT`.
+- The three fields are the same ones the WebSocket feed sends, so `EXCHANGE:MARKET:SYMBOL` relates a
+  feed row to its rule (see [`websocket-feed-api.md`](./websocket-feed-api.md) §3.6).
 - **Live effect**: rule edits apply immediately to any already-connected WebSocket session — no
   reconnect needed. Writing a rule (`PUT`/`DELETE`) rebuilds the affected user's classification
   context server-side, retargets every open session for that user, and pushes a fresh snapshot on
@@ -119,7 +141,7 @@ token refresh.
 
 ## Access Requirement (Active Subscription)
 
-`GET /api/rules`, `GET /api/rules/{symbol}/{market}`, `PUT /api/rules`, and `DELETE /api/rules`
+`GET /api/rules`, `GET /api/rules/{exchange}/{market}/{symbol}`, `PUT /api/rules`, and `DELETE /api/rules`
 additionally require the caller to currently have access (an unexpired free trial **or** a paid
 subscription — see the monetization API docs for `AccessState`). This is checked *after*
 authentication succeeds, so it's a distinct failure mode from the empty `403` above:
@@ -148,15 +170,17 @@ overriding" table even for a lapsed user browsing the paywall.
 | Default rule info | `/api/rules` |
 | User's custom rules | `/api/rules` |
 | Active ticker list | `/api/tickers` |
+| Enabled exchanges and markets | `/api/exchanges` |
 
 ---
 
 ## Fetching the Active Ticker List
 
-Before a user can set a rule for a `(symbol, market)` pair, the frontend needs to show them which
-pairs actually exist. `GET /api/tickers` returns every instrument the backend tracks, one row per
-`(venue, symbol)`. Rule targets are validated against the same set server-side (see
-[Per-Target Checks](#per-target-checks)), so a `(symbol, market)` not in that list is rejected.
+Before a user can set a rule, the frontend needs to show them which books actually exist.
+`GET /api/tickers` returns every instrument the backend tracks, one row per `(venue, symbol)`, where
+`venue` combines exchange and market (`BYBIT_FUTURES`). **Each row is one valid rule target.** `PUT`
+validates targets against the same set (see [Per-Target Checks](#per-target-checks)) and rejects
+anything else.
 
 The full contract (response shape, the `venue` → `exchange` + `market` mapping, and how to build
 the rule picker from it) is in [`ticker-list-api.md`](./ticker-list-api.md).
@@ -211,7 +235,8 @@ thresholds in the UI so the user understands what they are overriding.
 
 ### `GET /api/rules`
 
-Returns **all custom rules** the authenticated user has configured, grouped by `(symbol, market)`.
+Returns **all custom rules** the authenticated user has configured, one entry per
+`(exchange, market, symbol)`, in no particular order.
 
 **Request**: No body, no query parameters.
 
@@ -220,8 +245,9 @@ Returns **all custom rules** the authenticated user has configured, grouped by `
 ```json
 [
   {
-    "symbol": "BTCUSDT",
+    "exchange": "BINANCE",
     "market": "FUTURES",
+    "symbol": "BTCUSDT",
     "tiers": [
       { "tier": 4, "minNotional": 5000000, "maxDistance": 0.04  },
       { "tier": 3, "minNotional": 1000000, "maxDistance": 0.02  },
@@ -230,8 +256,9 @@ Returns **all custom rules** the authenticated user has configured, grouped by `
     ]
   },
   {
-    "symbol": "SOLUSDT",
-    "market": "SPOT",
+    "exchange": "BYBIT",
+    "market": "FUTURES",
+    "symbol": "BTCUSDT",
     "tiers": [
       { "tier": 4, "minNotional": 4000000, "maxDistance": 0.03 },
       { "tier": 3, "minNotional": 800000,  "maxDistance": 0.02 },
@@ -245,8 +272,15 @@ Returns **all custom rules** the authenticated user has configured, grouped by `
 Returns an **empty array** `[]` if the user has no custom rules configured.
 
 **Field meanings**:
-- `symbol` — trading pair, always uppercase (e.g. `"BTCUSDT"`)
+- `exchange` — exchange id, as in `/api/exchanges` and the feed: `"BINANCE"`, `"MEXC"`, `"BYBIT"` or
+  `"ASTER"` (futures only) today. More will be added, so treat it as an open set of strings.
 - `market` — `"SPOT"` or `"FUTURES"`
+- `symbol` — trading pair, always uppercase (e.g. `"BTCUSDT"`)
+
+A rule stays in this list when its ticker is delisted or its exchange is switched off. It has no
+effect then, and `DELETE` still removes it.
+
+**Tier fields**:
 - `tiers` — list of tier definitions (may be returned in any order; sort by `tier` descending for
   display)
 - `tier` — integer 1–4
@@ -255,20 +289,23 @@ Returns an **empty array** `[]` if the user has no custom rules configured.
 
 ---
 
-### `GET /api/rules/{symbol}/{market}`
+### `GET /api/rules/{exchange}/{market}/{symbol}`
 
-Returns the custom rule for **one specific ticker**, or `404` if none is configured.
+Returns the custom rule for **one specific book**, or `404` if none is configured. Example:
+`GET /api/rules/BINANCE/FUTURES/BTCUSDT`.
 
 **Path parameters**:
-- `symbol` — e.g. `BTCUSDT` (case-insensitive; normalised to uppercase internally)
+- `exchange` — e.g. `BINANCE` (case-insensitive)
 - `market` — `SPOT` or `FUTURES` (case-insensitive)
+- `symbol` — e.g. `BTCUSDT` (case-insensitive; normalised to uppercase internally)
 
 **Response `200 OK`**:
 
 ```json
 {
-  "symbol": "BTCUSDT",
+  "exchange": "BINANCE",
   "market": "FUTURES",
+  "symbol": "BTCUSDT",
   "tiers": [
     { "tier": 4, "minNotional": 5000000, "maxDistance": 0.04  },
     { "tier": 3, "minNotional": 1000000, "maxDistance": 0.02  },
@@ -278,17 +315,17 @@ Returns the custom rule for **one specific ticker**, or `404` if none is configu
 }
 ```
 
-**Response `404 Not Found`**: the user has not configured a rule for this pair. The default rule
+**Response `404 Not Found`**: the user has not configured a rule for this book. The default rule
 applies — this is not an error state, just an absence of an override.
 
 ---
 
 ### `PUT /api/rules`
 
-**Creates or replaces** custom rules for one or more tickers. This is a **bulk upsert**: one call
-can apply the same rule to many tickers, or apply different rules to different tickers.
+**Creates or replaces** custom rules for one or more books. This is a **bulk upsert**: one call
+can apply the same rule to many books, or apply different rules to different books.
 
-**Semantics**: for each `(symbol, market)` target, the existing rule (if any) is **completely
+**Semantics**: for each `(exchange, market, symbol)` target, the existing rule (if any) is **completely
 replaced** by the new tier set. This is not a patch — the entire tier set is overwritten
 atomically. Every request must supply all four tiers (1 through 4); there is no way to update a
 subset of tiers and leave the rest untouched.
@@ -308,9 +345,9 @@ subset of tiers and leave the rest untouched.
         ]
       },
       "targets": [
-        { "symbol": "BTCUSDT", "market": "FUTURES" },
-        { "symbol": "ETHUSDT", "market": "FUTURES" },
-        { "symbol": "SOLUSDT", "market": "SPOT" }
+        { "exchange": "BINANCE", "market": "FUTURES", "symbol": "BTCUSDT" },
+        { "exchange": "BINANCE", "market": "FUTURES", "symbol": "ETHUSDT" },
+        { "exchange": "BYBIT",   "market": "SPOT",    "symbol": "SOLUSDT" }
       ]
     }
   ]
@@ -318,7 +355,7 @@ subset of tiers and leave the rest untouched.
 ```
 
 The `assignments` array allows **multiple rule+targets pairs in one call**. Each entry applies one
-rule body to all of its targets. To set different rules for different tickers, send multiple
+rule body to all of its targets. To set different rules for different books, send multiple
 assignments:
 
 ```json
@@ -334,7 +371,7 @@ assignments:
         ]
       },
       "targets": [
-        { "symbol": "BTCUSDT", "market": "FUTURES" }
+        { "exchange": "BINANCE", "market": "FUTURES", "symbol": "BTCUSDT" }
       ]
     },
     {
@@ -347,8 +384,8 @@ assignments:
         ]
       },
       "targets": [
-        { "symbol": "DOGEUSDT", "market": "SPOT"    },
-        { "symbol": "SHIBUSDT", "market": "FUTURES" }
+        { "exchange": "BYBIT", "market": "FUTURES", "symbol": "BTCUSDT"  },
+        { "exchange": "MEXC",  "market": "SPOT",    "symbol": "DOGEUSDT" }
       ]
     }
   ]
@@ -357,21 +394,47 @@ assignments:
 
 **Response `200 OK`**: empty body — the upsert succeeded.
 
+#### Apply to all exchanges, and copy
+
+Both are frontend features built on this endpoint. Send **one assignment** with the figures, and one
+target per venue. For example, copying the Binance futures figures for `BTCUSDT` to other venues:
+
+```json
+{
+  "assignments": [
+    {
+      "rule": { "tiers": [ /* the four tiers being copied */ ] },
+      "targets": [
+        { "exchange": "BYBIT", "market": "FUTURES", "symbol": "BTCUSDT" },
+        { "exchange": "MEXC",  "market": "FUTURES", "symbol": "BTCUSDT" },
+        { "exchange": "ASTER", "market": "FUTURES", "symbol": "BTCUSDT" }
+      ]
+    }
+  ]
+}
+```
+
+- **Send only venues that list the symbol.** One untracked target rejects the whole request, and
+  nothing is saved. Take the venues from the `/api/tickers` rows for that symbol.
+- **Existing rules on the target venues are overwritten.**
+- **Some coins have different symbols on different exchanges**: `1000PEPEUSDT` on Binance futures is
+  `PEPEUSDT` on MEXC futures. Matching by symbol skips such pairs. This is an accepted limitation.
+
 ---
 
 ### `DELETE /api/rules`
 
-**Removes** the user's custom rule for one or more tickers, resetting them to the default rule.
-Deleting a rule for a ticker that has no custom rule is a **no-op** (returns `200`, not `404`).
-The operation is idempotent.
+**Removes** the user's custom rule for one or more books, resetting them to the default rule.
+Rules for the same symbol on other exchanges stay. Deleting a rule for a book that has no custom rule
+is a **no-op** (returns `200`, not `404`). The operation is idempotent.
 
 **Request `Content-Type: application/json`**:
 
 ```json
 {
   "targets": [
-    { "symbol": "BTCUSDT", "market": "FUTURES" },
-    { "symbol": "SOLUSDT", "market": "SPOT"    }
+    { "exchange": "BINANCE", "market": "FUTURES", "symbol": "BTCUSDT" },
+    { "exchange": "BYBIT",   "market": "SPOT",    "symbol": "SOLUSDT" }
   ]
 }
 ```
@@ -409,16 +472,20 @@ is rejected with `400 Bad Request` and a human-readable message. No partial appl
 
 | Check | Rejection condition |
 |-------|---------------------|
-| Symbol is currently tracked | `symbol` is not in the backend's active ticker list (delisted, typo, etc.) |
-| Market matches the symbol | e.g. requesting `BTCUSDT SPOT` for a ticker that only exists on futures |
+| All fields present | `exchange`, `market` or `symbol` is missing |
+| Known `exchange` and `market` | An unknown value. The message is the generic `"Malformed JSON request body"`. |
+| Symbol is tracked on that exchange and market (`PUT` only) | It isn't in `/api/tickers` for that venue: delisted, a typo, listed only on another exchange, or a market the exchange doesn't have (`ASTER` + `SPOT`). Message: `"PEPEUSDT is not tracked on BYBIT SPOT"`. |
 
+`DELETE` skips the last check, so a rule for a delisted ticker can still be removed.
+
+In JSON bodies, send `exchange` and `market` in uppercase.
 Symbols are normalised to uppercase, so `"btcusdt"` and `"BTCUSDT"` are treated identically.
 
 ### Request-Level Checks
 
 | Check | Rejection condition |
 |-------|---------------------|
-| Total targets per request | More than 200 `(assignment × target)` pairs in one PUT request |
+| Total targets per request | More than 200 targets in one `PUT` (summed over all assignments) or `DELETE` |
 
 ### HTTP Error Shapes
 
@@ -426,7 +493,7 @@ All `4xx` errors return a JSON body:
 
 ```json
 {
-  "message": "maxDistance must be in (0, 0.1]",
+  "message": "maxDistance must be in (0, 0.1]: got 0.2",
   "status": 400,
   "path": "/api/rules"
 }
@@ -437,7 +504,7 @@ All `4xx` errors return a JSON body:
 | `400 Bad Request` | Validation failure — `message` contains a human-readable description |
 | `403 Forbidden` (empty body) | Missing or invalid JWT — rejected by Spring Security before reaching the controller, so there is no JSON body |
 | `403 Forbidden` (JSON body, `"Active subscription required"`) | Valid JWT, but no active trial/paid access — all endpoints except `GET /api/rules/default` |
-| `404 Not Found` | Only from `GET /api/rules/{symbol}/{market}` when no rule exists |
+| `404 Not Found` | Only from `GET /api/rules/{exchange}/{market}/{symbol}` when no rule exists |
 
 ---
 
@@ -451,13 +518,18 @@ All `4xx` errors return a JSON body:
   lapsed" — handle these two differently (re-login vs. show paywall).
 - **Symbols are always uppercase**: normalise user input before sending.
 - **Markets**: only `"SPOT"` and `"FUTURES"` are valid — no other values accepted.
+- **Key rules by all three fields**, e.g. `${exchange}:${market}:${symbol}`. Keying by symbol and market
+  alone would merge rules of different exchanges.
+- **Muted tickers are separate** from rules and are not affected by this change.
+- **MEXC shows levels only close to the mid-price**, well inside the 10% limit. A MEXC rule with a wider
+  `maxDistance` is accepted, but the extra distance has no effect.
 - **`minNotional` is USD**: collect and send as a plain number (`5000000` for $5M). No formatting
   in the JSON body.
 - **`maxDistance` is a fraction**: `0.05` = 5%. Display as a percentage in the UI and divide by
   100 on submit.
 - **Tier array order in the request does not matter**: the backend sorts internally.
 - **Active ticker list**: `GET /api/tickers` returns one row per tracked `(venue, symbol)`. Use it
-  to populate the ticker picker and validate `(symbol, market)` combinations before submission
+  to populate the ticker picker and to check that a venue lists a symbol before submission
   (see [`ticker-list-api.md`](./ticker-list-api.md)).
 - **Showing default thresholds**: call `GET /api/rules/default` once on load and display the
   relevant table (normal or high-liquidity) alongside the custom-rule form so the user can see

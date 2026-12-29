@@ -43,8 +43,7 @@ import java.util.Set;
  *
  * <h3>Mapping</h3>
  * Futures: {@code BTC_USDT} → {@code nativeSymbol=BTC_USDT}, {@code base=BTC}, {@code quote=USDT},
- * so the instrument's {@code symbol} is {@code BTCUSDT} and user rules written for Binance apply
- * unchanged. {@code contractSize} becomes the quantity multiplier, because MEXC futures depth
+ * so the instrument's {@code symbol} is {@code BTCUSDT}, as on Binance. {@code contractSize} becomes the quantity multiplier, because MEXC futures depth
  * quantities are contract counts. {@code base} stays {@code baseCoin} even where it is an internal
  * id, so {@code FILECOIN_USDT} is {@code FILECOINUSDT}; switching to {@code baseCoinName} was
  * rejected (same doc, §6).

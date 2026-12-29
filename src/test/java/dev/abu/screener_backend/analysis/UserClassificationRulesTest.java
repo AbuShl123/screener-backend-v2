@@ -23,22 +23,22 @@ class UserClassificationRulesTest {
         ThresholdClassificationRule btc = leaf(1, 100_000, 0.01);
         ThresholdClassificationRule eth = leaf(2, 200_000, 0.02);
         UserClassificationRules rule = new UserClassificationRules(Map.of(
-                "BTCUSDT:FUTURES", btc,
-                "ETHUSDT:SPOT", eth));
+                "BINANCE:FUTURES:BTCUSDT", btc,
+                "BINANCE:SPOT:ETHUSDT", eth));
 
         assertEquals(2, rule.configuredKeys().size());
-        assertTrue(rule.configuredKeys().contains("BTCUSDT:FUTURES"));
-        assertTrue(rule.configuredKeys().contains("ETHUSDT:SPOT"));
-        assertFalse(rule.configuredKeys().contains("SOLUSDT:FUTURES"));
+        assertTrue(rule.configuredKeys().contains("BINANCE:FUTURES:BTCUSDT"));
+        assertTrue(rule.configuredKeys().contains("BINANCE:SPOT:ETHUSDT"));
+        assertFalse(rule.configuredKeys().contains("BINANCE:FUTURES:SOLUSDT"));
     }
 
     @Test
     void ruleForReturnsLeafForConfiguredKeyAndNullOtherwise() {
         ThresholdClassificationRule btc = leaf(1, 100_000, 0.01);
-        UserClassificationRules rule = new UserClassificationRules(Map.of("BTCUSDT:FUTURES", btc));
+        UserClassificationRules rule = new UserClassificationRules(Map.of("BINANCE:FUTURES:BTCUSDT", btc));
 
-        assertSame(btc, rule.ruleFor("BTCUSDT:FUTURES"));
-        assertNull(rule.ruleFor("ETHUSDT:FUTURES"));
+        assertSame(btc, rule.ruleFor("BINANCE:FUTURES:BTCUSDT"));
+        assertNull(rule.ruleFor("BINANCE:FUTURES:ETHUSDT"));
     }
 
     @Test

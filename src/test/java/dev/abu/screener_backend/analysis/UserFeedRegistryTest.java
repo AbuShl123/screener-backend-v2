@@ -79,7 +79,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
 
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
         UserWebSocketSession session = newSession(user);
@@ -114,7 +114,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
 
         UserWebSocketSession first = newSession(user);
@@ -134,7 +134,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
 
         UserWebSocketSession s1 = newSession(user);
@@ -167,7 +167,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
 
         UserWebSocketSession s1 = newSession(user);
@@ -191,7 +191,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
 
         UserWebSocketSession s1 = newSession(user);
@@ -231,7 +231,7 @@ class UserFeedRegistryTest {
         assertNull(session.getContext());
         session.setStatus(UserWebSocketSession.Status.READY);
 
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         registry.onRuleUpdated(new RuleUpdatedEvent(user));
 
         assertNotNull(session.getContext());
@@ -245,7 +245,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
 
         assertDoesNotThrow(() -> registry.onRuleUpdated(new RuleUpdatedEvent(user)));
@@ -258,7 +258,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
 
         UserWebSocketSession session = newSession(user);
@@ -291,7 +291,7 @@ class UserFeedRegistryTest {
         FakeShardManager shard = new FakeShardManager();
         FakeRuleService svc = new FakeRuleService();
         UUID user = UUID.randomUUID();
-        svc.rules.put(user, ruleWith("BTCUSDT:FUTURES"));
+        svc.rules.put(user, ruleWith("BINANCE:FUTURES:BTCUSDT"));
         UserFeedRegistry registry = new UserFeedRegistry(svc, shard);
 
         UserWebSocketSession session = newSession(user);

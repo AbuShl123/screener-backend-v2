@@ -5,7 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * A user-supplied classification rule for one (symbol, market). Absolute thresholds, no
+ * A user-supplied classification rule for one (exchange, market, symbol). Absolute thresholds, no
  * high-liquidity special-casing. Backed by parallel primitive arrays sorted highest-tier-first
  * for allocation-free hot-path evaluation. Immutable — built once at user connect/update time.
  */

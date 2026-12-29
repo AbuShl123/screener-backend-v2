@@ -200,8 +200,8 @@ resolve an id past the end of the slot array.
 `BTCUSDT` is a different instrument on each venue, with its own id and its own book. The id is an
 array index, so the consumer reaches an instrument's state with one array read and no hashing or
 string building. It is never persisted and never put in a payload; `(venue, nativeSymbol)` is the
-durable identity. Each `Instrument` also carries four precomputed strings (`symbol`, `ruleKey`,
-`feedKey`, `logName`), so no key is built per message. Details: `multi-exchange-progress.md` §3.
+durable identity. Each `Instrument` also carries three precomputed strings (`symbol`, `feedKey`,
+`logName`), so no key is built per message. Details: `multi-exchange-progress.md` §3.
 
 ---
 
@@ -401,16 +401,16 @@ After a depth event, `OrderBookClassifier.process(instrument, book)` runs in the
 thread, on a book that is `SYNCED`. One classifier instance exists per shard and is never shared.
 
 - **Default pass**, always: global tier rules, writes the **global** feed store.
-- **Per-user pass**, only for connected users with a rule for this `ruleKey`: that user's own rule
+- **Per-user pass**, only for connected users with a rule for this `feedKey`: that user's own rule
   and state, writes the user's **personal** feed store. Contexts are an atomically swapped array, so
   with no custom users connected the cost is one volatile read.
 - Each pass selects the top 5 levels per side ranked by `(tier DESC, notional DESC, distance ASC)`
   and a per-symbol `LOW`/`HIGH` activity machine decides whether to emit `ADD`, `UPDATE` or `DROP`.
   No `ClassifiedLevel` is allocated for the `LOW` majority of books.
 
-Rules are exchange-independent (`ruleKey` = `base + quote : MARKET`), while classification state and
-feed entries are per venue (`feedKey`). So one user rule applies to a symbol on every exchange, and
-each exchange's book is still classified and delivered separately. Full detail:
+User rules, classification state and feed entries all share one key, `feedKey`
+(`EXCHANGE:MARKET:SYMBOL`). So a user rule covers exactly one order book, and the same symbol on another
+exchange keeps the default rule until the user configures it too. Full detail:
 `orderbook-classification.md` (its file paths are partly stale; trust the code).
 
 ### 8.2 Feed stores and the broadcaster
