@@ -5,6 +5,8 @@ import dev.abu.screener_backend.analysis.UserClassificationRules;
 import dev.abu.screener_backend.analysis.rule.dto.*;
 import dev.abu.screener_backend.config.OrderbookProperties;
 import dev.abu.screener_backend.error.ApiException;
+import dev.abu.screener_backend.marketdata.Exchange;
+import dev.abu.screener_backend.marketdata.Instrument;
 import dev.abu.screener_backend.marketdata.InstrumentRegistry;
 import dev.abu.screener_backend.marketdata.Market;
 import dev.abu.screener_backend.user.User;
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,17 +75,19 @@ public class ClassificationRuleService {
 
         for (RuleAssignmentDto assignment : req.assignments()) {
             for (TargetDto target : assignment.targets()) {
-                String symbol = normalizeSymbol(target.symbol());
+                Exchange exchange = target.exchange();
                 Market market = target.market();
+                String symbol = normalizeSymbol(target.symbol());
 
                 // Replace, not merge: drop the existing tier set, then insert the new one.
-                ruleRepository.deleteByUserIdAndSymbolAndMarket(userId, symbol, market);
+                ruleRepository.deleteByUserIdAndExchangeAndMarketAndSymbol(userId, exchange, market, symbol);
 
                 for (TierDto tier : assignment.rule().tiers()) {
                     ClassificationRuleEntity entity = new ClassificationRuleEntity();
                     entity.setUser(userRef);
-                    entity.setSymbol(symbol);
+                    entity.setExchange(exchange);
                     entity.setMarket(market);
+                    entity.setSymbol(symbol);
                     entity.setTierNo(tier.tier());
                     entity.setMinNotional(tier.minNotional());
                     entity.setMaxDistance(tier.maxDistance());
@@ -107,8 +112,8 @@ public class ClassificationRuleService {
         }
         for (TargetDto target : req.targets()) {
             requireTarget(target);
-            ruleRepository.deleteByUserIdAndSymbolAndMarket(
-                    userId, normalizeSymbol(target.symbol()), target.market());
+            ruleRepository.deleteByUserIdAndExchangeAndMarketAndSymbol(
+                    userId, target.exchange(), target.market(), normalizeSymbol(target.symbol()));
         }
 
         eventPublisher.publishEvent(new RuleUpdatedEvent(userId));
@@ -120,32 +125,26 @@ public class ClassificationRuleService {
 
     @Transactional(readOnly = true)
     public List<RuleResponse> getRules(UUID userId) {
-        List<ClassificationRuleEntity> rows = ruleRepository.findByUserId(userId);
-
-        // Group tier rows by (symbol, market), preserving a stable insertion order.
-        Map<String, List<ClassificationRuleEntity>> grouped = new LinkedHashMap<>();
-        for (ClassificationRuleEntity row : rows) {
-            grouped.computeIfAbsent(row.getSymbol() + ":" + row.getMarket(), k -> new ArrayList<>())
-                    .add(row);
-        }
+        Map<String, List<ClassificationRuleEntity>> grouped = groupByFeedKey(ruleRepository.findByUserId(userId));
 
         List<RuleResponse> result = new ArrayList<>(grouped.size());
         for (List<ClassificationRuleEntity> group : grouped.values()) {
             ClassificationRuleEntity first = group.getFirst();
-            result.add(new RuleResponse(first.getSymbol(), first.getMarket(), toTierDtos(group)));
+            result.add(new RuleResponse(
+                    first.getExchange(), first.getMarket(), first.getSymbol(), toTierDtos(group)));
         }
         return result;
     }
 
     @Transactional(readOnly = true)
-    public RuleResponse getRule(UUID userId, String symbol, Market market) {
+    public RuleResponse getRule(UUID userId, Exchange exchange, Market market, String symbol) {
         String normalized = normalizeSymbol(symbol);
         List<ClassificationRuleEntity> rows =
-                ruleRepository.findByUserIdAndSymbolAndMarket(userId, normalized, market);
+                ruleRepository.findByUserIdAndExchangeAndMarketAndSymbol(userId, exchange, market, normalized);
         if (rows.isEmpty()) {
-            throw ApiException.notFound("No rule for " + normalized + ":" + market);
+            throw ApiException.notFound("No rule for " + normalized + " on " + exchange + " " + market);
         }
-        return new RuleResponse(normalized, market, toTierDtos(rows));
+        return new RuleResponse(exchange, market, normalized, toTierDtos(rows));
     }
 
     // ---------------------------------------------------------------------------------------
@@ -159,7 +158,7 @@ public class ClassificationRuleService {
      * users get no context and consume the global default feed directly.
      *
      * <p>Input was already range-validated at write time (Phase A), so this does not re-validate;
-     * it reuses the same {@code "SYMBOL:MARKET"} grouping as {@link #getRules(UUID)}. The stored
+     * it reuses the same {@code feedKey} grouping as {@link #getRules(UUID)}. The stored
      * {@code maxDistance} values are fractions and flow into {@link ThresholdClassificationRule}
      * unchanged.
      */
@@ -170,15 +169,9 @@ public class ClassificationRuleService {
             return Optional.empty();
         }
 
-        // The key must match Instrument.ruleKey byte-for-byte ("BASEQUOTE:MARKET"), or the
-        // classifier never finds the rule and the user silently falls back to default tiers.
-        Map<String, List<ClassificationRuleEntity>> grouped = new LinkedHashMap<>();
-        for (ClassificationRuleEntity row : rows) {
-            grouped.computeIfAbsent(row.getSymbol() + ":" + row.getMarket(), k -> new ArrayList<>())
-                    .add(row);
-        }
+        Map<String, List<ClassificationRuleEntity>> grouped = groupByFeedKey(rows);
 
-        Map<String, ThresholdClassificationRule> byKey = new java.util.HashMap<>(grouped.size() * 2);
+        Map<String, ThresholdClassificationRule> byKey = new HashMap<>(grouped.size() * 2);
         for (Map.Entry<String, List<ClassificationRuleEntity>> group : grouped.entrySet()) {
             List<ThresholdClassificationRule.TierThreshold> bands = new ArrayList<>(group.getValue().size());
             for (ClassificationRuleEntity row : group.getValue()) {
@@ -258,30 +251,41 @@ public class ClassificationRuleService {
 
     private void requireTarget(TargetDto target) {
         if (target == null || target.symbol() == null || target.symbol().isBlank()
-                || target.market() == null) {
-            throw badRequest("each target requires a symbol and market");
+                || target.exchange() == null || target.market() == null) {
+            throw badRequest("each target requires an exchange, market and symbol");
         }
     }
 
     /**
-     * A rule may only target a {@code (symbol, market)} the screener tracks on at least one
-     * exchange.
-     *
-     * <p>Rules are exchange-independent — one rule applies on every exchange listing the symbol —
-     * so this asks by the normalized {@code BASEQUOTE} symbol, never by an exchange's native
-     * spelling or a fixed venue. A symbol tracked only on MEXC is as valid a target as one tracked
-     * only on Binance.
+     * A rule may only target a book the screener tracks: this symbol, on this exchange and market.
+     * It asks by the normalized {@code BASEQUOTE} symbol, never by an exchange's native spelling.
+     * Being tracked on another exchange doesn't count, and a pair no venue serves (Aster spot) is
+     * rejected the same way.
      */
     private void validateTrackedTicker(TargetDto target) {
         String symbol = normalizeSymbol(target.symbol());
-        if (!instrumentRegistry.isTracked(symbol, target.market())) {
-            throw badRequest(symbol + " is not tracked on market " + target.market());
+        if (!instrumentRegistry.isTracked(target.exchange(), target.market(), symbol)) {
+            throw badRequest(symbol + " is not tracked on " + target.exchange() + " " + target.market());
         }
     }
 
     // ---------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------
+
+    /**
+     * Groups tier rows into one entry per order book, preserving a stable insertion order. The key
+     * must equal {@link Instrument#feedKey()}, which the classifier looks rules up by, so it is built
+     * with the same static helper.
+     */
+    private static Map<String, List<ClassificationRuleEntity>> groupByFeedKey(List<ClassificationRuleEntity> rows) {
+        Map<String, List<ClassificationRuleEntity>> grouped = new LinkedHashMap<>();
+        for (ClassificationRuleEntity row : rows) {
+            String key = Instrument.feedKey(row.getExchange(), row.getMarket(), row.getSymbol());
+            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
+        }
+        return grouped;
+    }
 
     private static List<TierDto> toTierDtos(List<ClassificationRuleEntity> rows) {
         List<TierDto> tiers = new ArrayList<>(rows.size());

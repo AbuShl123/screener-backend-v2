@@ -43,8 +43,8 @@ import java.util.Set;
  * <h3>Mapping</h3>
  * {@code nativeSymbol}, {@code base} and {@code quote} come straight from the row, with multiplier
  * 1: both categories quote depth sizes in the base coin. On linear the base keeps the multiplier
- * prefix ({@code 1000000BABYDOGE}), the Binance futures convention, so user rules written for
- * Binance apply unchanged.
+ * prefix ({@code 1000000BABYDOGE}), the Binance futures convention, so the {@code symbol} is the same
+ * on both exchanges.
  *
  * <p>Constructed by {@link BybitAdapterConfig}; deliberately not a {@code @Component}.
  */

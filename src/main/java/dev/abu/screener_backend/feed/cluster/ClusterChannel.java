@@ -20,7 +20,7 @@ import java.util.Map;
  * entry per instrument with clusters in every {@code SNAPSHOT}.
  *
  * <p>One global stream: there are no per-user cluster rules, so every session gets the same bodies
- * and there is no {@code ruleKey} filter. Entitlement is enforced at {@code @OnOpen}.
+ * and there is no {@code feedKey} filter. Entitlement is enforced at {@code @OnOpen}.
  *
  * <p><b>Snapshot as of the last drain.</b> Snapshot entries are the bodies built at the last
  * {@link #drain()}, kept per instrument, not a fresh read of the store. So a snapshot is never

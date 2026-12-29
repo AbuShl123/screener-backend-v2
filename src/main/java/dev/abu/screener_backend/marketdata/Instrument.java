@@ -22,14 +22,12 @@ package dev.abu.screener_backend.marketdata;
  *                     see base asset. {@code 1.0} on Binance; the contract size on MEXC futures.
  *                     Fixed at registration — a value changed by a later refresh is not picked up
  *                     until restart (see {@link InstrumentRegistry#register})
- * @param symbol       precomputed {@code base + quote}, e.g. {@code "BTCUSDT"} — the normalized,
- *                     exchange-independent spelling used by the rule API, the high-liquidity set
- *                     and the WebSocket payload
- * @param ruleKey      precomputed {@code symbol + ":" + market.name()}, e.g. {@code "BTCUSDT:SPOT"} —
- *                     venue-agnostic; the key user classification rules are looked up by
- * @param feedKey      precomputed {@code exchange.name() + ":" + market.name() + ":" + symbol}, e.g.
- *                     {@code "BINANCE:SPOT:BTCUSDT"} — venue-specific; the key classification state
- *                     and feed-store entries are held under
+ * @param symbol       precomputed {@code base + quote}, e.g. {@code "BTCUSDT"} — the normalized
+ *                     spelling, the same on every exchange, used by the rule API, the high-liquidity
+ *                     set and the WebSocket payload
+ * @param feedKey      precomputed {@link #feedKey(Exchange, Market, String)}, e.g.
+ *                     {@code "BINANCE:SPOT:BTCUSDT"} — the key user classification rules are looked up
+ *                     by, and the one classification state and feed-store entries are held under
  * @param logName      precomputed {@code venue.name() + "/" + nativeSymbol}, for log lines only
  */
 public record Instrument(
@@ -40,7 +38,6 @@ public record Instrument(
         String quote,
         double quantityMultiplier,
         String symbol,
-        String ruleKey,
         String feedKey,
         String logName
 ) {
@@ -49,19 +46,12 @@ public record Instrument(
      * Builds an instrument with all derived strings precomputed, so no key is concatenated per
      * depth message.
      *
-     * <p>{@code ruleKey} must remain byte-for-byte {@code BASEQUOTE:MARKET} — that is the format
-     * {@code ClassificationRuleService.buildRuntimeRule} builds {@code UserClassificationRules}
-     * from the database with. A difference here would silently degrade custom-rule users to
-     * default tiers. For Binance, {@code base + quote == nativeSymbol}, so stored rules match.
-     *
-     * <p>{@code feedKey} has no external format contract, but must be unique per instrument:
-     * two instruments sharing one would share classification state and overwrite each other's
-     * feed entry.
+     * <p>{@code feedKey} must be unique per instrument: two instruments sharing one would share
+     * classification state and overwrite each other's feed entry.
      */
     public static Instrument of(int id, Venue venue, String nativeSymbol, String base, String quote,
                                 double quantityMultiplier) {
         String symbol = symbol(base, quote);
-        String market = venue.market().name();
         return new Instrument(
                 id,
                 venue,
@@ -70,8 +60,7 @@ public record Instrument(
                 quote,
                 quantityMultiplier,
                 symbol,
-                ruleKey(symbol, venue.market()),
-                venue.exchange().name() + ":" + market + ":" + symbol,
+                feedKey(venue.exchange(), venue.market(), symbol),
                 venue.name() + "/" + nativeSymbol
         );
     }
@@ -91,11 +80,12 @@ public record Instrument(
     }
 
     /**
-     * The {@code ruleKey} format, {@code SYMBOL:MARKET}. The one place it is spelled, so the registry's
-     * tracked-rule-key lookup cannot drift from the key instruments carry.
+     * The {@code feedKey} format, {@code EXCHANGE:MARKET:SYMBOL}. The one place it is spelled:
+     * {@code ClassificationRuleService} builds the keys of a user's stored rules with it too, and if
+     * those drifted from the key instruments carry, custom rules would silently stop matching.
      */
-    public static String ruleKey(String symbol, Market market) {
-        return symbol + ":" + market.name();
+    public static String feedKey(Exchange exchange, Market market, String symbol) {
+        return exchange.name() + ":" + market.name() + ":" + symbol;
     }
 
     public Market market() {

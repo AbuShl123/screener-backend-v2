@@ -86,13 +86,12 @@ marketdata/
   `MEXC_SPOT`, `MEXC_FUTURES`, `BYBIT_SPOT`, `BYBIT_FUTURES`, `ASTER_FUTURES`. `Market` stays the persistence- and API-facing type. `Venue.of(exchange, market)`
   bridges the two.
 - **`Instrument`** (record) is one tradable pair on one venue: `id`, `venue`, `nativeSymbol`, `base`,
-  `quote`, `quantityMultiplier`, plus four strings precomputed once:
+  `quote`, `quantityMultiplier`, plus three strings precomputed once:
 
   | Field | Example | Used for |
   |---|---|---|
   | `symbol` | `BTCUSDT` | `base + quote`, the normalized spelling for the rule API and the WS payload |
-  | `ruleKey` | `BTCUSDT:FUTURES` | venue-agnostic user-rule lookup; must stay byte-identical to the stored rule format |
-  | `feedKey` | `MEXC:FUTURES:BTCUSDT` | venue-specific classification state and feed-store entries |
+  | `feedKey` | `MEXC:FUTURES:BTCUSDT` | user-rule lookup, classification state and feed-store entries. The static `Instrument.feedKey(...)` is the one place its format is spelled |
   | `logName` | `MEXC_FUTURES/BTC_USDT` | log lines only |
 
   `quantityMultiplier` converts wire quantity to base asset. It is 1.0 on Binance, MEXC spot,
@@ -102,7 +101,8 @@ marketdata/
   **never transferred**: a delisted id is left as a hole. They are **never persisted**:
   `(venue, nativeSymbol)` is the durable identity. A refresh that reports a different
   `quantityMultiplier` for an existing instrument is logged and ignored until restart.
-  `isTracked(symbol, market)` answers "tracked on any exchange", which is what rule validation asks.
+  `isTracked(exchange, market, symbol)` is what rule validation asks. A pair no venue serves
+  (`ASTER` + `SPOT`) is simply not tracked.
   `describe(id)` is the cold-path name lookup for logs.
 
 ### 3.2 Discovery
@@ -627,8 +627,8 @@ futures cold start: ~3m25s for 678 books, about 10% over the ideal because batch
     `conceptPlate ∋ mc-trade-zone-tradfi ∨ symbol *STOCK_USDT`. MEXC's TradFi sector tag covers
     stocks, ETFs, indices, commodities and forex (~465 contracts, including names without the
     `STOCK` suffix like `XAU_USDT`, `USOIL_USDT`, `NVIDIA_USDT`); the suffix catches the odd untagged
-    tokenized stock. `BTC_USDT` maps to `base BTC`, `quote USDT`, so `symbol = BTCUSDT` and user rules
-    apply unchanged. `contractSize` becomes `quantityMultiplier`. A row with a missing or bad
+    tokenized stock. `BTC_USDT` maps to `base BTC`, `quote USDT`, so `symbol = BTCUSDT`, as on
+    Binance. `contractSize` becomes `quantityMultiplier`. A row with a missing or bad
     `contractSize` is skipped with a WARN rather than failing the refresh.
   - **Spot**: `quoteAsset USDT ∧ status "1" ∧ isSpotTradingAllowed ∧ baseAsset ∈ baseCoinName(eligible
     futures)`, so spot inherits the TradFi exclusion. The match is on `baseCoinName`, not `baseCoin`:
@@ -636,7 +636,7 @@ futures cold start: ~3m25s for 678 books, about 10% over the ideal because batch
     gives 533 pairs instead of 549 (decision 25). `nativeSymbol`, `base` and `quote` come from the
     spot row; multiplier 1.
   - Futures `base` stays `baseCoin`, so `TRUMPUSDT` on spot sits next to `TRUMPOFFICIALUSDT` on
-    futures, and one user rule does not cover both. Accepted.
+    futures under a different symbol. Accepted.
 - **`MexcFuturesRestClient`**: `contractDetail()` unwraps `{success, code, data}`: `success:false` →
   `MexcApiException`, non-2xx → `ExchangeApiException`. `depth(symbol, limit)` returns the **raw
   body**, envelope included, for `classifyDepth`.
@@ -764,7 +764,7 @@ is `limit=1000`, the subscribed depth.
   - **Futures**: `contractType LinearPerpetual ∧ quoteCoin USDT ∧ status Trading ∧ not TradFi`, where
     TradFi is `symbolType ∈ {stock, ETF, commodity, forex}` (a denylist, so a new crypto class is
     kept). Innovation Zone and linear `ST`-tagged perpetuals are kept. `baseCoin` keeps a multiplier
-    prefix (`1000000BABYDOGE`), as on Binance futures, so rule keys match across exchanges.
+    prefix (`1000000BABYDOGE`), as on Binance futures, so symbols match across exchanges.
   - **Spot**: `quoteCoin USDT ∧ status Trading ∧ symbol ∈ symbol(futures) ∧ stTag ≠ "1"` (Special
     Treatment excluded). Matching on the full symbol inherits the TradFi filter, and
     multiplier-prefixed perpetuals have no spot counterpart, exactly as on Binance.
@@ -917,9 +917,11 @@ Settled; the reasoning is kept so they are not relitigated.
    re-applying absolute quantities is harmless.
 9. **No endpoint reads a full order book.** Observability comes from aggregate counters, not level
    dumps.
-10. **User rules are exchange-independent**, keyed `(symbol, market)` with `symbol = base + quote`.
-    One rule applies on every exchange. No migration was needed: for Binance,
-    `base + quote == nativeSymbol`.
+10. **A user rule names one exchange**, keyed `(exchange, market, symbol)` with
+    `symbol = base + quote`, and is looked up by `feedKey`. There is no "all exchanges" rule: it would
+    need precedence between two matching rules. Applying figures to several exchanges is a frontend
+    feature that sends several targets. Until V16 a rule applied on every exchange; that migration moved
+    the existing rules to Binance (`.claude/plans/per-venue-classification-rules-plan.md`).
 11. **Classification state and feed entries are keyed by `feedKey`** (`EXCHANGE:MARKET:SYMBOL`), so
     two exchanges' books never share state.
 12. **String keys, not dense arrays,** in the classifier and feed stores. They are precomputed once

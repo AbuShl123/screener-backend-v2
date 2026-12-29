@@ -9,7 +9,7 @@ import dev.abu.screener_backend.marketdata.Instrument;
  * fields is reference equality, not deep equality.
  *
  * <p>Carries the whole {@link Instrument} so the broadcaster can read its precomputed
- * {@code ruleKey} (custom-rule filtering) and payload fields without re-deriving them.
+ * {@code feedKey} (custom-rule filtering) and payload fields without re-deriving them.
  */
 public record OrderBookUpdate(
         Instrument instrument,

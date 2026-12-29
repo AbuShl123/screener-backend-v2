@@ -7,6 +7,7 @@ import dev.abu.screener_backend.analysis.rule.dto.DefaultRuleResponse;
 import dev.abu.screener_backend.analysis.rule.dto.RuleResponse;
 import dev.abu.screener_backend.auth.AuthService;
 import dev.abu.screener_backend.auth.AuthenticatedUser;
+import dev.abu.screener_backend.marketdata.Exchange;
 import dev.abu.screener_backend.marketdata.Market;
 import dev.abu.screener_backend.entitlement.EntitlementService;
 import dev.abu.screener_backend.error.ApiException;
@@ -56,11 +57,13 @@ public class ClassificationRuleController {
         return ruleService.getRules(authorizedUserId(authentication));
     }
 
-    @GetMapping("/{symbol}/{market}")
+    @GetMapping("/{exchange}/{market}/{symbol}")
     public RuleResponse getRule(Authentication authentication,
-                                @PathVariable String symbol,
-                                @PathVariable String market) {
-        return ruleService.getRule(authorizedUserId(authentication), symbol, parseMarket(market));
+                                @PathVariable String exchange,
+                                @PathVariable String market,
+                                @PathVariable String symbol) {
+        return ruleService.getRule(authorizedUserId(authentication),
+                parse(Exchange.class, "exchange", exchange), parse(Market.class, "market", market), symbol);
     }
 
     @PutMapping
@@ -86,12 +89,12 @@ public class ClassificationRuleController {
         return userId;
     }
 
-    /** Parse a path-variable market case-insensitively, returning 400 on an unknown value. */
-    private static Market parseMarket(String market) {
+    /** Parses an enum path variable case-insensitively, returning 400 on an unknown value. */
+    private static <E extends Enum<E>> E parse(Class<E> type, String name, String value) {
         try {
-            return Market.valueOf(market.trim().toUpperCase(Locale.ROOT));
+            return Enum.valueOf(type, value.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw ApiException.badRequest("Unknown market: " + market);
+            throw ApiException.badRequest("Unknown " + name + ": " + value);
         }
     }
 }

@@ -6,7 +6,6 @@ import dev.abu.screener_backend.analysis.UserClassificationRules;
 import dev.abu.screener_backend.analysis.UserFeedRegistry;
 import dev.abu.screener_backend.feed.Envelope;
 import dev.abu.screener_backend.marketdata.Instrument;
-import dev.abu.screener_backend.marketdata.InstrumentTest;
 import dev.abu.screener_backend.marketdata.Venue;
 import dev.abu.screener_backend.ws.UserWebSocketSession;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,8 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Venue-awareness of {@link DepthChannel}: custom-rule filtering by {@code ruleKey} across
- * exchanges, and the {@code exchange} field on every message shape.
+ * Venue-awareness of {@link DepthChannel}: custom-rule filtering by {@code feedKey}, so
+ * only the configured exchange leaves the global feed, and the {@code exchange} field on every message shape.
  *
  * <p>Hand-rolled doubles, as in {@code UserFeedRegistryTest}: sessions get a {@code null} Jakarta
  * session and never start a send loop. The channel is driven directly, one tick per
@@ -35,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DepthChannelTest {
 
     private static final Instrument BINANCE_BTC = Instrument.of(0, Venue.BINANCE_SPOT, "BTCUSDT", "BTC", "USDT");
-    private static final Instrument OTHER_BTC = InstrumentTest.otherExchangeSpot(1, "BTC_USDT", "BTC", "USDT");
+    private static final Instrument BYBIT_BTC = Instrument.of(1, Venue.BYBIT_SPOT, "BTCUSDT", "BTC", "USDT");
     private static final Instrument BINANCE_ETH = Instrument.of(2, Venue.BINANCE_SPOT, "ETHUSDT", "ETH", "USDT");
 
     /** Serves a fixed active-context array; no DB, no shards. */
@@ -84,9 +83,13 @@ class DepthChannelTest {
     }
 
     private static OrderBookUpdate add(Instrument inst) {
+        return add(inst, 1);
+    }
+
+    private static OrderBookUpdate add(Instrument inst, int bidTier) {
         ClassifiedLevel[] bids = new ClassifiedLevel[5];
         ClassifiedLevel[] asks = new ClassifiedLevel[5];
-        bids[0] = new ClassifiedLevel(99.0, 1.0, 1, 0L, 0.01);
+        bids[0] = new ClassifiedLevel(99.0, 1.0, bidTier, 0L, 0.01);
         asks[0] = new ClassifiedLevel(101.0, 1.0, 0, 0L, 0.01);
         return new OrderBookUpdate(inst, FeedEventType.ADD, bids, asks);
     }
@@ -99,13 +102,23 @@ class DepthChannelTest {
         store.submit(update.instrument().feedKey(), update);
     }
 
-    private static UserClassificationContext contextWithRule(String ruleKey) {
+    private static UserClassificationContext contextWithRule(String feedKey) {
         ThresholdClassificationRule leaf = ThresholdClassificationRule.of(List.of(
                 new ThresholdClassificationRule.TierThreshold(1, 100_000, 0.01)));
         return new UserClassificationContext(UUID.randomUUID(),
-                new UserClassificationRules(Map.of(ruleKey, leaf)),
+                new UserClassificationRules(Map.of(feedKey, leaf)),
                 new OrderBookFeedStore(),
                 new ConcurrentHashMap<>());
+    }
+
+    /** The start of an {@link #add} body, up to and including its only bid's tier. */
+    private static final String BID_TIER_1 = "{\"bids\":[[99.0,1.0,1,";
+    private static final String BID_TIER_4 = "{\"bids\":[[99.0,1.0,4,";
+
+    /** Everything of a {@code DEPTH} message before its {@code data}. */
+    private static String head(Instrument inst) {
+        return "{\"type\":\"DEPTH\",\"exchange\":\"" + inst.exchange() + "\",\"market\":\"" + inst.market()
+                + "\",\"symbol\":\"" + inst.symbol() + "\",\"data\":";
     }
 
     private static int count(String haystack, String needle) {
@@ -116,14 +129,14 @@ class DepthChannelTest {
     }
 
     @Test
-    @DisplayName("custom snapshot drops the configured symbol from the global feed on every exchange")
-    void customSnapshotFiltersEveryExchange() {
+    @DisplayName("custom snapshot takes only the configured exchange's book from the personal feed")
+    void customSnapshotFiltersConfiguredExchangeOnly() {
         submit(global, add(BINANCE_BTC));
-        submit(global, add(OTHER_BTC));
+        submit(global, add(BYBIT_BTC));
         submit(global, add(BINANCE_ETH));
 
-        UserClassificationContext ctx = contextWithRule("BTCUSDT:SPOT");
-        submit(ctx.feedStore(), add(BINANCE_BTC));
+        UserClassificationContext ctx = contextWithRule("BINANCE:SPOT:BTCUSDT");
+        submit(ctx.feedStore(), add(BINANCE_BTC, 4));
         registry.active = new UserClassificationContext[]{ctx};
 
         UserWebSocketSession session = session();
@@ -132,33 +145,35 @@ class DepthChannelTest {
         String snapshot = snapshot(session);
 
         assertTrue(snapshot.contains("\"type\":\"SNAPSHOT\""));
-        // ETH from the global feed, BTC once — from the personal feed; OTHER_BTC's global entry is gone.
-        assertEquals(2, count(snapshot, "\"exchange\":\"BINANCE\""));
-        assertEquals(1, count(snapshot, "\"symbol\":\"BTCUSDT\""));
-        assertEquals(1, count(snapshot, "\"symbol\":\"ETHUSDT\""));
+        // Three books, each once: Binance BTC from the personal feed, Bybit BTC and ETH from the global one.
+        assertEquals(3, count(snapshot, "\"type\":\"DEPTH\""));
+        assertEquals(1, count(snapshot, head(BINANCE_BTC) + BID_TIER_4));
+        assertEquals(1, count(snapshot, head(BYBIT_BTC) + BID_TIER_1));
+        assertEquals(1, count(snapshot, head(BINANCE_ETH) + BID_TIER_1));
     }
 
     @Test
-    @DisplayName("custom live updates filter global entries by ruleKey, regardless of exchange")
-    void customUpdatesFilterEveryExchange() {
-        UserClassificationContext ctx = contextWithRule("BTCUSDT:SPOT");
+    @DisplayName("custom live updates replace only the configured exchange's book")
+    void customUpdatesFilterConfiguredExchangeOnly() {
+        UserClassificationContext ctx = contextWithRule("BINANCE:SPOT:BTCUSDT");
         registry.active = new UserClassificationContext[]{ctx};
 
         UserWebSocketSession session = session();
         session.setContext(ctx);
 
         submit(global, add(BINANCE_BTC));
-        submit(global, drop(OTHER_BTC));
+        submit(global, add(BYBIT_BTC));
         submit(global, add(BINANCE_ETH));
-        submit(ctx.feedStore(), drop(OTHER_BTC));
+        submit(ctx.feedStore(), drop(BINANCE_BTC));
 
         List<String> sent = updates(session);
 
-        // Personal OTHER_BTC DROP + global ETH ADD; both global BTC entries filtered out.
-        assertEquals(2, sent.size());
+        // Personal Binance BTC DROP + global Bybit BTC and ETH; Binance BTC's global ADD filtered out.
+        assertEquals(3, sent.size());
         String all = String.join("\n", sent);
-        assertEquals(1, count(all, "\"symbol\":\"BTCUSDT\""));
-        assertEquals(1, count(all, "\"symbol\":\"ETHUSDT\""));
+        assertEquals(1, count(all, head(BINANCE_BTC) + "null"));
+        assertEquals(1, count(all, head(BYBIT_BTC) + BID_TIER_1));
+        assertEquals(1, count(all, head(BINANCE_ETH) + BID_TIER_1));
     }
 
     @Test

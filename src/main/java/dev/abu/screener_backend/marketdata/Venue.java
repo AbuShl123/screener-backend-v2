@@ -8,8 +8,8 @@ package dev.abu.screener_backend.marketdata;
  * already demonstrates this (spot validates {@code U == lastUpdateId + 1}, futures validates
  * {@code pu == lastUpdateId}). Everything transport- or sync-shaped is therefore keyed on a venue.
  *
- * <p>Persistence and the public API stay on {@link Market}; only the pipeline moves to {@code Venue}.
- * That split is what lets the identity refactor land without a schema migration or a payload change.
+ * <p>Persistence and the public API carry {@link Exchange} and {@link Market} as two fields; only the
+ * pipeline uses {@code Venue}.
  */
 public enum Venue {
 
@@ -40,9 +40,8 @@ public enum Venue {
     /**
      * Resolves the venue for an {@code (exchange, market)} pair.
      *
-     * <p>This is the bridge for turning an API- or DB-facing {@link Market} into a pipeline identity
-     * when the exchange is known. Rule validation does not use it: rules are exchange-independent,
-     * so it asks {@link InstrumentRegistry#isTracked} instead.
+     * <p>Rule validation does not use it: a user may name a pair that doesn't exist, so it asks
+     * {@link InstrumentRegistry#isTracked} instead, which answers {@code false} rather than throwing.
      *
      * @throws IllegalArgumentException if the exchange does not serve that market
      */

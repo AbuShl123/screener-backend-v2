@@ -41,8 +41,8 @@ public final class InstrumentRegistry {
 
     private final ConcurrentHashMap<String, Instrument> byKey = new ConcurrentHashMap<>();
 
-    /** Every {@link Instrument#ruleKey} ever registered, on any exchange. */
-    private final Set<String> ruleKeys = ConcurrentHashMap.newKeySet();
+    /** Every {@link Instrument#feedKey()} ever registered. */
+    private final Set<String> feedKeys = ConcurrentHashMap.newKeySet();
 
     /** Copy-on-write; index is the instrument id. Holes are {@code null}. */
     private volatile Instrument[] byId = EMPTY;
@@ -78,7 +78,7 @@ public final class InstrumentRegistry {
         grown[instrument.id()] = instrument;
 
         byKey.put(key, instrument);
-        ruleKeys.add(instrument.ruleKey());
+        feedKeys.add(instrument.feedKey());
         byId = grown; // volatile store publishes both the array and the map entry above it
         return instrument;
     }
@@ -89,13 +89,12 @@ public final class InstrumentRegistry {
     }
 
     /**
-     * Whether {@code symbol} is tracked on {@code market} on <b>any</b> exchange — the question
-     * rule validation asks, since a user rule applies on every exchange. Matches by
-     * {@link Instrument#ruleKey}, so {@code symbol} is the normalized {@code BASEQUOTE} spelling,
-     * not a native one. Cold path.
+     * Whether {@code symbol} is tracked on this exchange's {@code market} — the question rule
+     * validation asks. {@code symbol} is the normalized {@code BASEQUOTE} spelling, not a native
+     * one. A pair no {@link Venue} serves (Aster spot) is simply not tracked. Cold path.
      */
-    public boolean isTracked(String symbol, Market market) {
-        return ruleKeys.contains(Instrument.ruleKey(symbol, market));
+    public boolean isTracked(Exchange exchange, Market market, String symbol) {
+        return feedKeys.contains(Instrument.feedKey(exchange, market, symbol));
     }
 
     /** Resolves an id, or {@code null} if the id was never assigned. Cold path. */

@@ -5,7 +5,8 @@ package dev.abu.screener_backend.marketdata;
  *
  * <p>Used as the key of the {@code screener.exchanges.*} configuration map, so the enum
  * constant names must match the YAML keys (relaxed binding: {@code binance} → {@code BINANCE}).
- * The names are also the {@code exchange} identifiers of the WebSocket feed and {@code /api/exchanges}.
+ * The names are also the {@code exchange} identifiers of the WebSocket feed, {@code /api/exchanges} and
+ * {@code /api/rules}, and {@code classification_rules.exchange} persists them, so they must never change.
  */
 public enum Exchange {
     BINANCE("Binance"),

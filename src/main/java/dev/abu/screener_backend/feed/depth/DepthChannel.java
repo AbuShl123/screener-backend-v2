@@ -24,17 +24,17 @@ import java.util.Set;
  * (default-rules user). Each tick:
  * <ul>
  *   <li>the global feed is drained once and each update body is built alongside its
- *       instrument's {@code ruleKey} ({@code "BASEQUOTE:MARKET"}) so it can be filtered per custom
- *       session;</li>
+ *       instrument's {@code feedKey} ({@code "EXCHANGE:MARKET:SYMBOL"}) so it can be filtered per
+ *       custom session;</li>
  *   <li>each active context's personal feed is drained <b>once per context</b> (a context may
  *       back several sessions);</li>
  *   <li>a default session receives the global bodies; a custom session receives its personal
- *       bodies plus the global bodies whose {@code ruleKey} it has <b>not</b> configured.</li>
+ *       bodies plus the global bodies whose {@code feedKey} it has <b>not</b> configured.</li>
  * </ul>
  * This guarantees exactly one authoritative update per instrument per session per tick:
- * custom-tier data for configured keys, default-tier data for everything else. Rules are
- * exchange-independent, so a {@code BTCUSDT:SPOT} rule takes {@code BTCUSDT} spot off the global
- * feed on <b>every</b> exchange and replaces it with the personal feed's per-exchange entries.
+ * custom-tier data for configured keys, default-tier data for everything else. A rule
+ * names one exchange, so a {@code BINANCE:SPOT:BTCUSDT} rule replaces that one book; {@code BTCUSDT}
+ * spot on the other exchanges still comes from the global feed.
  *
  * <p>Snapshot entries read the stores' live snapshot maps, which may be newer than the last drain.
  * That is harmless: a depth message is an upsert, so re-sending it next tick changes nothing.
@@ -103,9 +103,9 @@ public class DepthChannel implements FeedChannel {
         for (KeyedBody kb : personalBodies) {
             out.add(kb.body());
         }
-        // Global feed — but only rule keys this user has NOT configured.
+        // Global feed — but only books this user has NOT configured.
         for (KeyedBody kb : globalBodies) {
-            if (!configured.contains(kb.ruleKey())) out.add(kb.body());
+            if (!configured.contains(kb.feedKey())) out.add(kb.body());
         }
     }
 
@@ -122,7 +122,7 @@ public class DepthChannel implements FeedChannel {
 
     /**
      * Builds the merged snapshot map for a custom-rules session: the global snapshot with every
-     * instrument whose {@code ruleKey} the user configured removed, unioned with the user's personal
+     * instrument whose {@code feedKey} the user configured removed, unioned with the user's personal
      * snapshot (custom tiers). Both maps are keyed by {@code feedKey}, so the same symbol on two
      * exchanges stays two entries.
      * Snapshots are rare (connect / explicit SNAPSHOT_REQUEST), so building a small per-session
@@ -132,7 +132,7 @@ public class DepthChannel implements FeedChannel {
         Set<String> configured = ctx.rule().configuredKeys();
         Map<String, OrderBookUpdate> merged = new LinkedHashMap<>();
         for (Map.Entry<String, OrderBookUpdate> e : globalFeed.getSnapshot().entrySet()) {
-            if (!configured.contains(e.getValue().instrument().ruleKey())) merged.put(e.getKey(), e.getValue());
+            if (!configured.contains(e.getKey())) merged.put(e.getKey(), e.getValue());
         }
         merged.putAll(ctx.feedStore().getSnapshot());
         return merged;
@@ -140,15 +140,15 @@ public class DepthChannel implements FeedChannel {
 
     // ---- JSON building — all methods write into the shared sb field ----
 
-    /** A built JSON body paired with its instrument's {@code ruleKey}, for custom-session filtering. */
-    private record KeyedBody(String ruleKey, String body) {}
+    /** A built JSON body paired with its instrument's {@code feedKey}, for custom-session filtering. */
+    private record KeyedBody(String feedKey, String body) {}
 
     /** Builds one JSON body per pending update. The result is only iterated, never looked up. */
     private List<KeyedBody> buildKeyedBodies(Map<String, OrderBookUpdate> pending) {
         if (pending.isEmpty()) return List.of();
         List<KeyedBody> bodies = new ArrayList<>(pending.size());
         for (OrderBookUpdate update : pending.values()) {
-            bodies.add(new KeyedBody(update.instrument().ruleKey(), buildBody(update)));
+            bodies.add(new KeyedBody(update.instrument().feedKey(), buildBody(update)));
         }
         return bodies;
     }

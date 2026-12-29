@@ -88,12 +88,17 @@ on `BINANCE_FUTURES` are two separate instruments, each with its own order book.
 
 ### 3.1 `venue` values
 
-`venue` is an `EXCHANGE_MARKET` value. Today there are two:
+`venue` is an `EXCHANGE_MARKET` value. Today there are seven:
 
 | `venue` | `exchange` | `market` |
 |---|---|---|
 | `BINANCE_SPOT` | `BINANCE` | `SPOT` |
 | `BINANCE_FUTURES` | `BINANCE` | `FUTURES` |
+| `MEXC_SPOT` | `MEXC` | `SPOT` |
+| `MEXC_FUTURES` | `MEXC` | `FUTURES` |
+| `BYBIT_SPOT` | `BYBIT` | `SPOT` |
+| `BYBIT_FUTURES` | `BYBIT` | `FUTURES` |
+| `ASTER_FUTURES` | `ASTER` | `FUTURES` |
 
 The WebSocket feed and the rules API **do not use `venue`**. They carry `exchange` and `market` as
 two separate fields. Use a lookup table like the one above to convert. More venues will be added
@@ -117,14 +122,13 @@ function parseVenue(venue: string) {
 
 ### 3.2 `symbol` spelling
 
-`symbol` is the **exchange's native spelling** of the pair. For every Binance instrument this is the
-plain `BASEQUOTE` form (`"BTCUSDT"`), which is the same spelling the WebSocket feed and the rules
-API use. You can match on it directly today.
+`symbol` is the normalized `BASEQUOTE` form (`"BTCUSDT"`) on every exchange, never a native spelling
+such as `BTC_USDT`. The WebSocket feed and the rules API use the same spelling, so you can match on it
+directly.
 
-> **Heads-up for future exchanges**: some exchanges use different native spellings (for example
-> `BTC_USDT`). When such an exchange is added, this field may stop matching the normalized
-> `BASEQUOTE` symbol in the feed and the rules API. This document will be updated when that
-> happens.
+Some coins still have different symbols on different exchanges, because the exchanges name the asset
+differently: `1000PEPEUSDT` on Binance futures is `PEPEUSDT` on MEXC futures. The backend does not link
+them.
 
 ---
 
@@ -143,18 +147,19 @@ const pool = res.instruments.map(({ venue, symbol }) => {
 (see [`websocket-feed-api.md`](./websocket-feed-api.md) §3.7). Don't add a SPOT or FUTURES row
 yourself: if a row is not in `instruments`, that market isn't tracked for the symbol.
 
-**Driving the custom-rule form.** Rules are **exchange-independent**. A rule targets
-`(symbol, market)` and applies on every exchange. For the rule picker:
+**Driving the custom-rule form.** A rule targets one `(exchange, market, symbol)`, so **each row is
+one valid rule target**:
 
-- Offer `market: "SPOT"` for a symbol only if a `*_SPOT` row exists for it, and `FUTURES` only if a
-  `*_FUTURES` row exists. `PUT /api/rules` and `DELETE /api/rules` reject a `(symbol, market)` that
-  isn't tracked with `400` (`"<SYMBOL> is not tracked on market <MARKET>"`).
-- Once there are several exchanges, de-duplicate by `(symbol, market)` so the same pair isn't
-  offered once per exchange.
+- Offer only the venues that have a row for the symbol. `PUT /api/rules` rejects any other target with
+  `400` (`"<SYMBOL> is not tracked on <EXCHANGE> <MARKET>"`).
+- Don't de-duplicate by `(symbol, market)`: each exchange has its own rule.
+- For "apply to all exchanges" and "copy", the rows with the same `symbol` are the possible targets.
 
-**Today's universe.** Every tracked Binance instrument is USDT-quoted. Every tracked symbol has a
-`BINANCE_FUTURES` row (an active USDT perpetual contract is required for inclusion). Some also have
-a `BINANCE_SPOT` row. Spot-only symbols are not tracked. Treat this as a description of the current
+The full contract is in [`classification-rule-api.md`](./classification-rule-api.md).
+
+**Today's universe.** Every tracked instrument is USDT-quoted. A spot pair is tracked only if the same
+exchange also has a USDT perpetual for that coin. Many symbols are listed on some exchanges only, so
+don't assume a symbol has a Binance row. Treat this as a description of the current
 data, not a guarantee: write the UI against the rows, not against these rules.
 
 **Freshness.** The backend refreshes the instrument universe every 4 hours. Re-fetch on page load,

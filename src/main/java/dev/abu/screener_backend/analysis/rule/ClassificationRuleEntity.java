@@ -1,5 +1,6 @@
 package dev.abu.screener_backend.analysis.rule;
 
+import dev.abu.screener_backend.marketdata.Exchange;
 import dev.abu.screener_backend.marketdata.Market;
 import dev.abu.screener_backend.user.User;
 import jakarta.persistence.*;
@@ -11,10 +12,9 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * One persisted classification tier for a single {@code (user, symbol, market)} key.
+ * One persisted classification tier for a single {@code (user, exchange, market, symbol)} key.
  *
- * <p>A logical rule for one {@code (user, symbol, market)} spans 1–4 of these rows — one per
- * tier. The row-per-tier shape keeps the tier range extensible without a schema change.
+ * <p>A logical rule for one such key spans 1–4 of these rows — one per tier. The row-per-tier shape keeps the tier range extensible without a schema change.
  * Phase A only persists these rows; nothing on the Disruptor hot path reads them yet
  * (see {@code per-user-classification-phase-a.md}).
  */
@@ -38,12 +38,17 @@ public class ClassificationRuleEntity {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private String symbol;
+    private Exchange exchange;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Market market;
+
+    /** Normalized {@code BASEQUOTE} symbol, never a native spelling. */
+    @Column(nullable = false)
+    private String symbol;
 
     @Column(name = "tier_no", nullable = false)
     private int tierNo;
