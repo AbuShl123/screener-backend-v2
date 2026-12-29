@@ -367,6 +367,8 @@ screener:
   websocket:
     reconnect-initial-delay-ms: 100
     reconnect-max-delay-ms: 30000
+    # Offer permessage-deflate to the exchanges. Binance and Bybit compress, MEXC ignores the offer.
+    compression: ${WS_COMPRESSION_ENABLED:true}
 
   jwt:
     secret: "${JWT_SECRET:}"

@@ -52,7 +52,7 @@ class StreamManagerTest {
 
     private static final VenueProperties VENUE = TestVenueProps.venue().build();
     private static final StreamProperties STREAM = TestVenueProps.stream().build();
-    private static final WebSocketProperties WS = new WebSocketProperties(100, 1000);
+    private static final WebSocketProperties WS = new WebSocketProperties(100, 1000, false);
     private static final StreamKey SPOT_DEPTH = new StreamKey(Venue.BINANCE_SPOT, StreamKind.DEPTH);
     private static final StreamKey FUTURES_DEPTH = new StreamKey(Venue.BINANCE_FUTURES, StreamKind.DEPTH);
     private static final MarketEventPublisher NO_OP_PUBLISHER = new MarketEventPublisher() {
