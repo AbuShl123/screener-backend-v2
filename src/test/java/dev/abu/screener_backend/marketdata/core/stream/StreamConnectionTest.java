@@ -121,7 +121,7 @@ class StreamConnectionTest {
         StreamProperties props = TestVenueProps.stream().url("ws://localhost:1").build();
         // The reconnect scheduler is only touched from onOpen/onClose, which these tests never reach.
         return new StreamConnection(URI.create(props.streamUrl()), SPOT_DEPTH, instruments(3),
-                protocol, publisher, metrics, null, props, new WebSocketProperties(100, 1000));
+                protocol, publisher, metrics, null, props, new WebSocketProperties(100, 1000, false));
     }
 
     @Test

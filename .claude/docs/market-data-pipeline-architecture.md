@@ -113,7 +113,7 @@ including parts that are not built yet; §2.2 maps each box to the code.*
 | `Global Feed`, `User Feed` | `feed/depth/OrderBookFeedStore` (one global, one per user context) | built |
 | `Broadcaster`, `/ws`, `Client` | `feed/FeedBroadcaster`, `ws/ScreenerWebSocketEndpoint`, `ws/UserWebSocketSession` | built |
 | `CandleDecoder` (SPI), `CandleStore`, `KLINE` branch | n/a | **planned** (§12) |
-| `OrderClusterDetector` | `analysis/cluster/OrderClusterDetector` (one per shard, depth arm), `feed/cluster/ClusterFeedStore`, `feed/cluster/ClusterChannel` | built (delivery on: `screener.clusters.delivery-enabled`; MEXC skipped for now) |
+| `OrderClusterDetector` | `analysis/cluster/OrderClusterDetector` (one per shard, depth arm), `feed/cluster/ClusterFeedStore`, `feed/cluster/ClusterChannel` | built (delivery on: `screener.clusters.delivery-enabled`; MEXC and Aster skipped for now) |
 | `SpikeDetector` | n/a | **planned** (§12) |
 
 The word "pipeline" covers everything from the exchange socket to the `/ws` client. Sections 3–7
@@ -133,7 +133,7 @@ delivery.
                    InstrumentSource  StreamProtocol  DepthSyncStrategy  SnapshotFetcher
                           │              │               │               │
           ┌───────────────┴──────────────┴───────────────┴───────────────┴─────────────┐
-          │  adapter/binance        adapter/mexc        adapter/bybit        (next…)    │
+          │  adapter/binance    adapter/mexc    adapter/bybit    adapter/aster (next…) │
           └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -152,7 +152,7 @@ class: `spi/` sits beside both and is inside neither.
 | `CandleDecoder` | *(planned)* Parsing kline frames into a normalized candle | |
 
 Each SPI is bound through a `Venue*Binding` bean built by that exchange's single `@Configuration`
-(`BinanceAdapterConfig`, `MexcAdapterConfig`, `BybitAdapterConfig`). Most are bound per venue.
+(`BinanceAdapterConfig`, `MexcAdapterConfig`, `BybitAdapterConfig`, `AsterAdapterConfig`). Most are bound per venue.
 `StreamProtocol` is bound per **stream**: `VenueStreamBinding(StreamKey, StreamProtocol)`, where
 `StreamKey = (Venue, StreamKind)`, because one connection carries one kind (§5.1). Core assembles
 registries from the bindings and **fails startup** on a duplicate binding or an enabled venue (for
@@ -165,7 +165,7 @@ deliberately not `@Component`s.
 The dividing rule is **"what differs per exchange is an SPI, what is common is core."** A few
 placements that are not obvious:
 
-- *Snapshot pacing is the adapter's, snapshot queueing is core's.* Binance prices requests by
+- *Snapshot pacing is the adapter's, snapshot queueing is core's.* Binance and Aster price requests by
   weight, MEXC and Bybit pace at a fixed interval, Bybit shares one cooldown across two venues. None
   of that is in core, which only queues, batches and guarantees one outcome per request.
 - *Eligibility filters are hardcoded in each adapter.* They define what the pipeline can handle for
@@ -502,7 +502,7 @@ inherit these rules.
 | Diff buffer overflow while `RECOVERING` (500) | strategy | `recover()` |
 | Snapshot HTTP error, timeout, rate-limit | fetcher / `BatchOutcome` | `REST_FAILED` → `PENDING`; book asks again, refused while the fetcher is pausing |
 | Venue rate-limits or IP-bans | fetcher | fetcher stops accepting (cooldown); requests are refused, nothing is sent |
-| WebSocket drop | `StreamConnection` | reconnect with exponential backoff, resubscribe; Binance/MEXC books resync on the first non-continuing frame, Bybit books are replaced by the new in-stream snapshot |
+| WebSocket drop | `StreamConnection` | reconnect with exponential backoff, resubscribe; Binance/MEXC/Aster books resync on the first non-continuing frame, Bybit books are replaced by the new in-stream snapshot |
 | Discovery source fails | `InstrumentUniverseService` | that source's venues keep their previous universe; others unaffected |
 | A stream's pool fails to start | `StreamManager` | logged; the venue's other streams and other venues unaffected |
 | An enabled venue has no enabled stream (e.g. a config file still using the pre-`streams.<KIND>` flat keys) | `ExchangesProperties` | startup fails, pointing at `streams.DEPTH` |

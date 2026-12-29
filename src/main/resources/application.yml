@@ -249,6 +249,39 @@ screener:
               subscribe-chunk-size: 200
               heartbeat-interval-seconds: 20
 
+    # Asterdex, futures only: most of its spot books are empty or frozen. A Binance-like API with
+    # tighter connection limits.
+    aster:
+      enabled: ${ASTER_ENABLED:false}
+      snapshot-queue:
+        max-batch-size: 10
+        flush-interval: PT0.25S
+        batch-timeout: PT30S
+      venues:
+        FUTURES:
+          enabled: ${ASTER_FUTURES_ENABLED:true}
+          rest:
+            base-url: https://fapi.asterdex.com
+            codec-buffer-size-mb: 8
+            connect-timeout: PT5S
+            response-timeout: PT10S
+          snapshot:
+            # acceptable values: 100, 500, 1000 (weight 5, 10, 20)
+            depth-limit: 1000
+            weight-limit-per-minute: 2400
+            weight-reserve: 200
+            ban-fallback: PT2M
+          streams:
+            DEPTH:
+              stream-url: wss://fstream.asterdex.com/ws
+              # Hard server limits, checked at startup: 200 streams per connection, 4096 bytes per
+              # subscribe frame, 10 client messages/s. Breaking one closes the connection.
+              max-streams-per-connection: 200
+              min-connections: 1
+              max-connections: 8
+              subscribe-chunk-size: 80
+              heartbeat-interval-seconds: 120
+
   discovery:
     source-timeout: PT30S
     excluded-symbols:
@@ -295,7 +328,7 @@ screener:
 
   # Layered order-cluster detection (US3): runs of similar consecutive levels that together form a
   # wall. Every number is still being tuned; delivery-enabled: false detects
-  # without sending (shadow mode). MEXC is skipped in OrderClusterDetector for now.
+  # without sending (shadow mode). MEXC and Aster are skipped in OrderClusterDetector for now.
   clusters:
     enabled: true
     delivery-enabled: true         # false = shadow mode: detect, but send nothing over /ws
@@ -367,6 +400,8 @@ screener:
   websocket:
     reconnect-initial-delay-ms: 100
     reconnect-max-delay-ms: 30000
+    # Offer permessage-deflate to the exchanges. Binance and Bybit compress, MEXC ignores the offer.
+    compression: ${WS_COMPRESSION_ENABLED:true}
 
   jwt:
     secret: "${JWT_SECRET:}"

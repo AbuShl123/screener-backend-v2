@@ -1,6 +1,7 @@
 # Market-Data Pipeline — Current State
 
-**As of**: 2026-11-16 (Bybit spot + futures added, no core change; local soak done 2026-11-15).
+**As of**: 2026-12-29 (Aster futures added, depth only, no change to the pipeline core).
+Bybit spot + futures: 2026-11-16.
 
 For the design (layers, threading, sharding, sync loop, delivery) read
 [`market-data-pipeline-architecture.md`](market-data-pipeline-architecture.md) first. This file is
@@ -25,6 +26,7 @@ All paths below are relative to `src/main/java/dev/abu/screener_backend/marketda
 | `MEXC_FUTURES` | `adapter/mexc/` | **disabled** (`MEXC_ENABLED` ∧ `MEXC_FUTURES_ENABLED`, until Phase 5 of `.claude/plans/mexc-impl-plan.md`) | yes: ~678 books `SYNCED` ~3.5 min after the sockets open; zero steady-state resyncs over 25–40 min runs |
 | `BYBIT_SPOT` | `adapter/bybit/` | **disabled** (`BYBIT_ENABLED` ∧ `BYBIT_SPOT_ENABLED`) | yes (2026-11-15 local run, 74 min): 284/284 `SYNCED` within ~30 s of the sockets opening, held, zero resyncs and zero snapshot failures (BYBIT-4 of `.claude/plans/team-plans/bybit-exchange-plan.md`) |
 | `BYBIT_FUTURES` | `adapter/bybit/` | **disabled** (`BYBIT_ENABLED` ∧ `BYBIT_FUTURES_ENABLED`) | yes, as spot: 512/512 `SYNCED`, held |
+| `ASTER_FUTURES` | `adapter/aster/` | **disabled** (`ASTER_ENABLED` ∧ `ASTER_FUTURES_ENABLED`) | yes (2026-12-29 local run by the owner): worked without issues. It was shorter than the 60 minutes the other venues had, and no figures were recorded |
 
 **Load, 2026-11-15 local run** (5 venues enabled, `MEXC_FUTURES` off; 2,174 depth streams, 2 shards):
 ~3,500 msg/s at steady state (peak ~5,250), ring never below 65,510 free slots, worst feed drain
@@ -35,7 +37,7 @@ disconnects (local network, see the benchmark doc), and `BINANCE_FUTURES` resync
 | Area | State |
 |---|---|
 | Identity (`Venue`, `Instrument`, dense ids, `InstrumentSlotTable`) | Done |
-| Sync SPI + per-venue strategies | Done (Binance spot, Binance futures, MEXC spot, MEXC futures, Bybit spot + futures) |
+| Sync SPI + per-venue strategies | Done (Binance spot, Binance futures, MEXC spot, MEXC futures, Bybit spot + futures, Aster futures) |
 | Transport SPI (`StreamProtocol`) + venue-agnostic connection pools | Done, text and binary frames; keyed by stream (`StreamKey` = venue + kind); `DEPTH` bound everywhere, `TRADE` bound for Binance (on by default) |
 | Snapshot recovery (core queue + per-venue `SnapshotFetcher`) | Done |
 | Discovery (`InstrumentSource` per exchange, merged by core) | Done; no startup retry (§13) |
@@ -65,6 +67,7 @@ marketdata/
     binance/  (+ dto/)
     mexc/     (+ dto/)
     bybit/    (+ dto/)
+    aster/    (+ dto/)
 ```
 
 - **Root** holds what other modules import (`analysis`, `feed`, `ws`, `config`, `monitoring`), so
@@ -80,7 +83,7 @@ marketdata/
 ### 3.1 Types
 
 - **`Venue = (Exchange, Market)`** is the adapter unit: `BINANCE_SPOT`, `BINANCE_FUTURES`,
-  `MEXC_SPOT`, `MEXC_FUTURES`, `BYBIT_SPOT`, `BYBIT_FUTURES`. `Market` stays the persistence- and API-facing type. `Venue.of(exchange, market)`
+  `MEXC_SPOT`, `MEXC_FUTURES`, `BYBIT_SPOT`, `BYBIT_FUTURES`, `ASTER_FUTURES`. `Market` stays the persistence- and API-facing type. `Venue.of(exchange, market)`
   bridges the two.
 - **`Instrument`** (record) is one tradable pair on one venue: `id`, `venue`, `nativeSymbol`, `base`,
   `quote`, `quantityMultiplier`, plus four strings precomputed once:
@@ -92,8 +95,8 @@ marketdata/
   | `feedKey` | `MEXC:FUTURES:BTCUSDT` | venue-specific classification state and feed-store entries |
   | `logName` | `MEXC_FUTURES/BTC_USDT` | log lines only |
 
-  `quantityMultiplier` converts wire quantity to base asset. It is 1.0 on Binance, MEXC spot and
-  Bybit, and the contract size on MEXC futures. Strategies apply it at parse time, so every `OrderBook` holds base asset.
+  `quantityMultiplier` converts wire quantity to base asset. It is 1.0 on Binance, MEXC spot,
+  Bybit and Aster, and the contract size on MEXC futures. Strategies apply it at parse time, so every `OrderBook` holds base asset.
 - **`InstrumentRegistry`** hands out dense `int` ids. They are **dense** (`[0, everRegistered)`), so
   the book store can be an array. They are **stable**: re-registering returns the same id. They are
   **never transferred**: a delisted id is left as a hole. They are **never persisted**:
@@ -197,7 +200,7 @@ fill-and-publish site, so an instrument's events can never split across shards.
 | `SyncStrategyRegistry`, `StreamProtocolRegistry` | core `@Component`s | assembled from the binding beans: `EnumMap<Venue, …>` / `Map<StreamKey, …>` (`forVenue` / `forStream`) |
 
 **Registration.** Each adapter has one `@Configuration` (`BinanceAdapterConfig`,
-`MexcAdapterConfig`, `BybitAdapterConfig`) that **constructs** its strategies, protocols, sources, REST clients and
+`MexcAdapterConfig`, `BybitAdapterConfig`, `AsterAdapterConfig`) that **constructs** its strategies, protocols, sources, REST clients and
 snapshot queues as `@Bean`s. None of those classes is a `@Component`. A stray annotation would create
 a second instance and fail startup as a duplicate binding or a second venue claim.
 
@@ -327,7 +330,7 @@ then msgs/s and free ring slots per shard, and the feed drain's worst tick. Noth
 ## 7. The sync-strategy contract
 
 Every current strategy has the same shape (`BinanceDepthSyncStrategy`, `MexcFuturesSyncStrategy`,
-`MexcSpotSyncStrategy`, `BybitSyncStrategy`). `BybitSyncStrategy` adds one row ahead of the table
+`MexcSpotSyncStrategy`, `BybitSyncStrategy`, `AsterSyncStrategy`). `BybitSyncStrategy` adds one row ahead of the table
 below: an in-stream snapshot replaces the book in any state (§10.1).
 A new strategy that recovers through `SnapshotRequestQueue` must follow it. The `DepthSyncStrategy`
 javadoc states the `REST_FAILED` part.
@@ -797,7 +800,7 @@ is `limit=1000`, the subscribed depth.
 | `screener.exchanges.<exchange>.venues.<MARKET>.rest` | core | `base-url`, `codec-buffer-size-mb`, `connect-timeout`, `response-timeout` |
 | `screener.exchanges.<exchange>.venues.<MARKET>.streams.<KIND>` | `StreamProperties` (core) | per-stream transport: `enabled` (default `true`), `stream-url`, `max-streams-per-connection`, `min-/max-connections`, `subscribe-chunk-size`, `heartbeat-interval-seconds`. `<KIND>` is a `StreamKind` in upper case (`DEPTH`). A stream is on when its venue is on, its block exists and `enabled` is true (`ExchangesProperties.isEnabled(StreamKey)`). An enabled venue with no enabled stream fails startup, so a file still using the old flat keys cannot leave a venue silently dark |
 | `screener.exchanges.<exchange>.venues.<MARKET>.max-visible-distance` | core | stays per venue |
-| `screener.exchanges.<exchange>.venues.<MARKET>.snapshot` | the adapter (`BinanceSnapshotProperties`, `MexcSnapshotProperties`, `BybitSnapshotProperties`) | fetcher pricing / pacing; core ignores this key and the adapter ignores core's |
+| `screener.exchanges.<exchange>.venues.<MARKET>.snapshot` | the adapter (`BinanceSnapshotProperties`, `MexcSnapshotProperties`, `BybitSnapshotProperties`, `AsterSnapshotProperties`) | fetcher pricing / pacing; core ignores this key and the adapter ignores core's |
 | `screener.exchanges.bybit.snapshot-cooldown` | `BybitSnapshotProperties` | the pause shared by both Bybit fetchers (§10.2) |
 | `screener.discovery.source-timeout`, `.excluded-symbols` | `DiscoveryProperties` | per-source fetch deadline; the exchange-agnostic exclusion list |
 | `screener.ticker.refresh-interval` | `@Scheduled` | universe refresh delay (PT4H) |
@@ -876,6 +879,8 @@ with absolute reads only, and read `MarketEvent.rawBytes` in the strategy (§6.1
   in-stream snapshot (each reconnect) replaces a `SYNCED` book, resetting every level's
   `firstSeenMillis`. The second would need a core `OrderBook` replace that keeps the age of
   re-sent levels.
+- **A bad Aster symbol is acked and then silent**: its book stays `PENDING` with no log line. Only the
+  health log's synced/tracked count shows it (§16).
 - **MEXC spot connection lifetime untested.** MEXC documents a 24h limit. A drop reconnects and
   resubscribes; books stay `SYNCED` across it (no reset lane) and resync on the first push whose
   range does not continue.
@@ -959,6 +964,10 @@ Settled; the reasoning is kept so they are not relitigated.
 28. **A rate limit shared across venues stays in the adapter.** Bybit's per-IP limit and ban are
     handled by one `BybitRestCooldown` built in `BybitAdapterConfig`, not by a core budget
     (decision 16 holds).
+29. **Aster shares no code with Binance**, although its API is a clone: limits, control frames and stock
+    labels differ, and either exchange can change without the other.
+30. **Aster is futures only.** Most of its spot books are empty or frozen, and a book syncs only after a
+    diff, so they would stay `PENDING` forever (`external-docs/aster/aster-api-contracts.md` §6).
 
 ---
 
@@ -976,10 +985,44 @@ Test packages mirror the main ones (package-private access). All live under
 | `core/stream/` | `StreamConnectionTest` (text and binary routing), `StreamManagerTest`, `SubscriptionIndexTest` (incl. UTF-8 byte resolve), `JavaWebSocketBufferOwnershipTest` (pins a fresh buffer per frame, §6.1) |
 | `adapter/binance/` | `BinanceDepthSyncStrategyTest` (+ `SyncTestSupport`), `BinanceSnapshotFetcherTest`, `WeightGuardTest`, `BinanceStreamProtocolTest`, `BinanceInstrumentSourceTest`, `BinanceRestClientTest`, `BinanceSnapshotPropertiesTest`, `BinanceAdapterConfigTest` |
 | `adapter/bybit/` | `BybitSyncStrategyTest` (+ `BybitSyncTestSupport`, incl. captured spot and linear `orderbook.1000` streams replayed against a REST snapshot), `BybitSnapshotFetcherTest` (virtual time, shared cooldown), `BybitStreamProtocolTest` (both field orders, server limits), `BybitInstrumentSourceTest`, `BybitRestClientTest`, `BybitSnapshotPropertiesTest`, `BybitAdapterConfigTest` (both venues bound, incl. a Spring context run, and the shipped YAML) |
+| `adapter/aster/` | `AsterSyncStrategyTest` (+ `AsterSyncTestSupport`, incl. a captured TUTUSDT snapshot + diffs replayed to equal a later snapshot), `AsterSnapshotFetcherTest`, `AsterWeightGuardTest`, `AsterStreamProtocolTest` (server limits), `AsterInstrumentSourceTest` (captured `exchangeInfo`), `AsterRestClientTest`, `AsterSnapshotPropertiesTest`, `AsterAdapterConfigTest` |
 | `adapter/mexc/` | `MexcFuturesSyncStrategyTest` (+ `MexcFuturesSyncTestSupport`), `MexcSnapshotFetcherTest` (virtual time via `ManualScheduler`), `MexcFuturesStreamProtocolTest`, `MexcInstrumentSourceTest`, `MexcFuturesRestClientTest`, `MexcSnapshotPropertiesTest`, `MexcAdapterConfigTest` (both venues bound); spot: `MexcSpotSyncStrategyTest` (+ `MexcSpotTestSupport`, incl. a captured MINTUSDT snapshot + 120 pushes replayed to equal the next snapshot), `MexcSpotFrameReaderTest`, `MexcSpotStreamProtocolTest`, `MexcSpotRestClientTest` |
 
 MEXC spot fixtures (captured frames and snapshots) live in `src/test/resources/mexc/spot/`, Bybit's
-in `src/test/resources/bybit/`. The sync
+in `src/test/resources/bybit/`, Aster's in `src/test/resources/aster/`. The sync
 suites drive real exchange-shaped payloads (JSON, or Protobuf built field by field), in the delivered
 field order, through the real parsers and the real `onEvent`. The harness builds a `MarketEvent` and has no dispatch logic of
 its own. Tests that load `application-local.yml` skip when it is absent.
+
+---
+
+## 16. Aster adapter — `adapter/aster/`
+
+One venue, `ASTER_FUTURES`, `DEPTH` stream only. No spot (decision 30), trades or klines. (This section
+sits last so that references to the older section numbers stay valid.)
+
+Aster's API is a Binance clone, so each class mirrors its Binance counterpart, but no code is shared
+(decision 29). The measured contracts are in `external-docs/aster/aster-api-contracts.md`.
+
+| File | Role |
+|---|---|
+| `AsterAdapterConfig` | builds every bean below; registers `AsterSnapshotProperties` |
+| `AsterRestClient` | `exchangeInfo()` and `depth(symbol, limit)` |
+| `AsterInstrumentSource` | futures universe, about 424 instruments after exclusions |
+| `AsterStreamProtocol` | `<symbol>@depth@500ms` subscribe, routing, `ProtocolPing` |
+| `AsterSyncStrategy` + `AsterSyncContext` | §7 with the Binance futures `pu` rule; `diffBuffer` (≤500) |
+| `AsterSnapshotFetcher` + `AsterWeightGuard` | REST snapshots within the request-weight budget |
+
+- **Sync.** The first diff after a snapshot must satisfy `U <= lastUpdateId <= u`; after that,
+  `pu == previous u`. `U` is not `previous u + 1`, because ids are shared by all symbols.
+- **Recovery.** A 1000-level snapshot costs weight 20. The budget is 2400/min minus a reserve of 200, so
+  110 snapshots a minute: a cold start should take about 4 minutes, and one dropped connection (200
+  books) about 2. A 429 or 418 suspends requests for `Retry-After`.
+- **Discovery.** `TRADING ∧ PERPETUAL ∧ quote USDT`, minus stocks and other TradFi, minus the index
+  `BTCDOMUSDT`. Aster labels stocks as ordinary perpetuals, so they are found by `symbolType == 1` or
+  a sector tag.
+- **Server limits, checked at construction**, since breaking one closes the connection and the
+  reconnect would repeat it: 200 streams per connection, 4096 bytes per client frame, 10 client
+  messages/s.
+- **Order clusters skip Aster**, as they do MEXC (`OrderClusterDetector`). This is a precaution: in the
+  local run the dashboard showed no market-maker noise, so Aster also has no `max-visible-distance`.

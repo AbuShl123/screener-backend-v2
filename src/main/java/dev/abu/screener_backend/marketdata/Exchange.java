@@ -10,7 +10,8 @@ package dev.abu.screener_backend.marketdata;
 public enum Exchange {
     BINANCE("Binance"),
     MEXC("MEXC"),
-    BYBIT("Bybit");
+    BYBIT("Bybit"),
+    ASTER("Aster");
 
     private final String label;
 

@@ -118,7 +118,7 @@ class JavaWebSocketBufferOwnershipTest {
         connection = new StreamConnection(URI.create(url), new StreamKey(Venue.BINANCE_SPOT, StreamKind.DEPTH),
                 List.of(Instrument.of(0, Venue.BINANCE_SPOT, "BTCUSDT", "BTC", "USDT")),
                 new BinaryProtocol(), publisher, new PipelineMetrics(), scheduler, props,
-                new WebSocketProperties(100, 1000));
+                new WebSocketProperties(100, 1000, false));
 
         assertTrue(connection.connectBlocking(5, TimeUnit.SECONDS), "client did not connect");
         assertTrue(publisher.received.await(5, TimeUnit.SECONDS), "frames did not arrive");

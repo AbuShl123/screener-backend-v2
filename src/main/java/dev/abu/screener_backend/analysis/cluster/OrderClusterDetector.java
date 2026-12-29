@@ -32,8 +32,9 @@ import java.util.function.LongSupplier;
  *
  * <h2>Per event</h2>
  * <ul>
- *   <li>MEXC books are ignored, for now: market-maker bots there layer most books, which floods the
- *       feed with clusters nobody needs.</li>
+ *   <li>MEXC and Aster books are ignored, for now. On MEXC, market-maker bots layer most books,
+ *       which floods the feed with clusters nobody needs. Aster is skipped as a precaution; its
+ *       clusters have not been evaluated yet.</li>
  *   <li>A book that is not {@code SYNCED}, or has an empty side, drops its clusters at once (a
  *       removal is reported if any were announced). No state is created for it.</li>
  *   <li>Otherwise detection runs at most once per {@code throttle-millis} per instrument. Clusters
@@ -128,7 +129,8 @@ public class OrderClusterDetector {
 
     /** Entry point, called by the depth arm of MarketEventHandler after every depth event. */
     public void process(Instrument inst, OrderBook ob) {
-        if (inst.venue().exchange() == Exchange.MEXC) return; // temporary: market-maker bots, see the class doc
+        Exchange exchange = inst.venue().exchange();
+        if (exchange == Exchange.MEXC || exchange == Exchange.ASTER) return; // temporary, see the class doc
 
         ClusterState st = states.get(inst.feedKey());
         TreeMap<Double, PriceLevelEntry> bids = ob.getBids();

@@ -19,6 +19,10 @@ import reactor.netty.http.client.HttpClient;
  * time a request spends waiting on a request budget, understating how long the network call
  * itself took.
  *
+ * <p>Responses are requested gzipped. A 1000-level snapshot is 30-60 KB plain and about a fifth of
+ * that compressed, and one dropped futures connection refetches ~170 of them: uncompressed, the
+ * recovery alone can fill a small server's link and starve the live streams into dropping too.
+ *
  * <p>Adapter-supplied filters, if any, are appended in the given order; this factory does not know
  * what they do. Binance passes none: its weight accounting lives in its snapshot fetcher.
  */
@@ -32,6 +36,7 @@ public class ExchangeWebClientFactory {
                 .build();
 
         HttpClient httpClient = HttpClient.create()
+                .compress(true)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) rest.connectTimeout().toMillis())
                 .responseTimeout(rest.responseTimeout());
 

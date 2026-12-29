@@ -11,6 +11,7 @@ import dev.abu.screener_backend.marketdata.spi.Heartbeat;
 import dev.abu.screener_backend.marketdata.spi.StreamProtocol;
 import lombok.extern.slf4j.Slf4j;
 import org.java_websocket.client.WebSocketClient;
+import org.java_websocket.drafts.Draft_6455;
 import org.java_websocket.handshake.ServerHandshake;
 
 import java.net.URI;
@@ -79,7 +80,7 @@ public class StreamConnection extends WebSocketClient {
             StreamProperties streamProps,
             WebSocketProperties wsProps
     ) {
-        super(serverUri);
+        super(serverUri, wsProps.compression() ? new Draft_6455(new InflateExtension()) : new Draft_6455());
         setConnectionLostTimeout(0);
         this.stream = stream;
         this.kind = stream.kind();
