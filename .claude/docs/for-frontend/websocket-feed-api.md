@@ -240,7 +240,7 @@ Numbers are plain JSON numbers and may use exponent notation for very small or l
 
 | Field | Values | Notes |
 |---|---|---|
-| `exchange` | `"BINANCE"`, `"MEXC"` | More will be added. Treat it as an open set of strings, not a fixed enum. |
+| `exchange` | `"BINANCE"`, `"MEXC"`, `"BYBIT"`, `"ASTER"` (futures only) | More will be added. Treat it as an open set of strings, not a fixed enum. |
 | `market` | `"SPOT"`, `"FUTURES"` | |
 | `symbol` | e.g. `"BTCUSDT"` | Normalized `BASEQUOTE`. Same spelling as the rules API; never an exchange-native form like `BTC_USDT`. |
 
@@ -513,8 +513,8 @@ settings, still being tuned; don't hard-code them:
 - A cluster has at most **200 levels**: a longer run is cut there. The rest becomes a cluster of
   its own only if it starts close enough to the mid (currently within 5%).
 
-MEXC instruments produce no clusters for now (a temporary server choice: too many market-maker
-bots). Clusters are still being tuned, and the server can be set to detect without sending, so
+MEXC and Aster instruments produce no clusters for now (a temporary server
+choice). Clusters are still being tuned, and the server can be set to detect without sending, so
 handle receiving no `CLUSTER` messages at all.
 
 #### 3.9.3 Alerts

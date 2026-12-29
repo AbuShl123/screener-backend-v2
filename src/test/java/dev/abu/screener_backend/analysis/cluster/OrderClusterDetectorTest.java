@@ -677,10 +677,10 @@ public class OrderClusterDetectorTest {
     }
 
     @Test
-    @DisplayName("MEXC is skipped for now: no run, no cluster, on either venue")
-    void mexcIsIgnored() {
+    @DisplayName("MEXC and Aster are skipped for now: no run, no cluster, on any of their venues")
+    void mexcAndAsterAreIgnored() {
         OrderBook ob = arbBook();
-        for (Venue venue : List.of(Venue.MEXC_SPOT, Venue.MEXC_FUTURES)) {
+        for (Venue venue : List.of(Venue.MEXC_SPOT, Venue.MEXC_FUTURES, Venue.ASTER_FUTURES)) {
             runEverySecond(10, Instrument.of(4, venue, "ARB_USDT", "ARB", "USDT"), ob);
         }
 
